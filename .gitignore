@@ -1,0 +1,4 @@
+xcuserdata/
+/anixart-ios/Libraries/libtorrent/libtorrent.xcframework/ios-arm64/torrent-rasterbar.a
+/anixart-ios/Libraries/libtorrent/libtorrent.xcframework/ios-arm64_x86_64-simulator/torrent-rasterbar.a
+.DS_Store
