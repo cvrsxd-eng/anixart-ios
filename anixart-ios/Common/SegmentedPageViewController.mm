@@ -28,11 +28,13 @@
     _strip = [UIScrollView new];
     _strip.showsHorizontalScrollIndicator = NO;
     _strip.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
-    _strip.backgroundColor = [AppColorProvider navigationSurface];
+    _strip.backgroundColor = [AppColorProvider foregroundColor1];
+    _strip.layer.cornerRadius = 20;
+    _strip.clipsToBounds = YES;
     _tabs = [UIStackView new];
     _tabs.distribution = UIStackViewDistributionFillProportionally;
     _indicator = [UIView new];
-    _indicator.backgroundColor = [AppColorProvider primaryColor];
+    _indicator.backgroundColor = [AppColorProvider selectionSurface];
     _indicator.layer.cornerRadius = 1.5;
     _indicator.userInteractionEnabled = NO;
     _pager = [[UIPageViewController alloc] initWithTransitionStyle:UIPageViewControllerTransitionStyleScroll
@@ -42,7 +44,18 @@
     [self addChildViewController:_pager];
     [self.view addSubview:_strip];
     [_strip addSubview:_tabs];
-    [_strip addSubview:_indicator];
+    [_strip insertSubview:_indicator belowSubview:_tabs];
+    if (_leadingButton) {
+        [self.view addSubview:_leadingButton];
+        _leadingButton.translatesAutoresizingMaskIntoConstraints = NO;
+        _leadingButton.tintColor = [AppColorProvider textSecondaryColor];
+        [NSLayoutConstraint activateConstraints:@[
+            [_leadingButton.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:12],
+            [_leadingButton.centerYAnchor constraintEqualToAnchor:_strip.centerYAnchor],
+            [_leadingButton.widthAnchor constraintEqualToConstant:44],
+            [_leadingButton.heightAnchor constraintEqualToConstant:44]
+        ]];
+    }
     [self.view addSubview:_pager.view];
     _strip.translatesAutoresizingMaskIntoConstraints = NO;
     _tabs.translatesAutoresizingMaskIntoConstraints = NO;
@@ -50,17 +63,17 @@
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
     UILayoutGuide *content = _strip.contentLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
-        [_strip.topAnchor constraintEqualToAnchor:safe.topAnchor],
-        [_strip.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
-        [_strip.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
-        [_strip.heightAnchor constraintGreaterThanOrEqualToConstant:46],
+        [_strip.topAnchor constraintEqualToAnchor:safe.topAnchor constant:6],
+        [_strip.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:(_leadingButton ? 56 : 16)],
+        [_strip.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
+        [_strip.heightAnchor constraintGreaterThanOrEqualToConstant:40],
         [_tabs.topAnchor constraintEqualToAnchor:content.topAnchor],
         [_tabs.bottomAnchor constraintEqualToAnchor:content.bottomAnchor],
         [_tabs.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
         [_tabs.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
         [_tabs.heightAnchor constraintEqualToAnchor:_strip.frameLayoutGuide.heightAnchor],
         [_tabs.widthAnchor constraintGreaterThanOrEqualToAnchor:_strip.frameLayoutGuide.widthAnchor],
-        [_pager.view.topAnchor constraintEqualToAnchor:_strip.bottomAnchor],
+        [_pager.view.topAnchor constraintEqualToAnchor:_strip.bottomAnchor constant:6],
         [_pager.view.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
         [_pager.view.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [_pager.view.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor]
@@ -92,7 +105,7 @@
     for (NSString *title in _titles) {
         UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
         button.tag = _tabs.arrangedSubviews.count;
-        button.contentEdgeInsets = UIEdgeInsetsMake(10, 16, 10, 16);
+        button.contentEdgeInsets = UIEdgeInsetsMake(9, 17, 9, 17);
         UIFont *font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
         button.titleLabel.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:font];
         button.titleLabel.adjustsFontForContentSizeCategory = YES;
@@ -110,7 +123,8 @@
 -(void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGFloat width = _tabs.bounds.size.width;
-    if (width != _previousWidth) {
+    if (width != _previousWidth || _strip.layer.cornerRadius != _strip.bounds.size.height / 2) {
+        _strip.layer.cornerRadius = _strip.bounds.size.height / 2;
         _previousWidth = width;
         [self updateSelection:NO];
     }
@@ -123,8 +137,9 @@
     CGFloat width = _strip.bounds.size.width;
     CGFloat limit = MAX(0, _tabs.bounds.size.width - width);
     CGFloat offset = MIN(limit, MAX(0, CGRectGetMidX(active.frame) - width / 2));
-    CGRect line = CGRectMake(CGRectGetMinX(active.frame) + 12, MAX(0, _tabs.bounds.size.height - 3),
-                             MAX(0, active.bounds.size.width - 24), 3);
+    CGRect line = CGRectInset(active.frame, 4, 4);
+    if (line.size.width <= 0 || line.size.height <= 0) return;
+    _indicator.layer.cornerRadius = line.size.height / 2;
     [UIView animateWithDuration:animated ? 0.22 : 0 animations:^{ self.indicator.frame = line; }];
     [_strip setContentOffset:CGPointMake(offset, 0) animated:animated];
 }

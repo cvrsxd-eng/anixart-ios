@@ -17,24 +17,12 @@
 
 @implementation ReleasesHistoryTableViewController
 
--(void)tableViewDidLoad {
-    [self.tableView registerClass:ReleaseHistoryTableViewCell.class forCellReuseIdentifier:[ReleaseHistoryTableViewCell getIdentifier]];
-}
--(CGFloat)tableView:(UITableView *)table_view heightForRowAtIndexPath:(NSIndexPath *)index_path {
-    return 120;
-}
--(UITableViewCell *)tableView:(UITableView *)table_view cellForRowAtIndexPath:(NSIndexPath *)index_path withRelease:(anixart::Release::Ptr)release {
-    ReleaseHistoryTableViewCell* cell = [table_view dequeueReusableCellWithIdentifier:[ReleaseHistoryTableViewCell getIdentifier] forIndexPath:index_path];
-
-    NSURL* image_url = [NSURL URLWithString:TO_NSSTRING(release->image_url)];
-    NSString* time = [NSDateFormatter localizedStringFromDate:anix_time_point_to_nsdate(release->last_view_date) dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterShortStyle];
-    
-    [cell setImageUrl:image_url];
-    [cell setTitle:TO_NSSTRING(release->title_ru)];
-    [cell setEpisode:TO_NSSTRING(release->last_view_episode->name)];
-    [cell setTime:time];
-    
+-(UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)index withRelease:(anixart::Release::Ptr)release {
+    ReleaseTableViewCell *cell = (ReleaseTableViewCell*)[super tableView:table cellForRowAtIndexPath:index withRelease:release];
+    if (release && release->last_view_episode) {
+        NSString *time = [NSDateFormatter localizedStringFromDate:anix_time_point_to_nsdate(release->last_view_date) dateStyle:NSDateFormatterMediumStyle timeStyle:NSDateFormatterShortStyle];
+        [cell showEpisode:TO_NSSTRING(release->last_view_episode->name) time:time];
+    }
     return cell;
 }
-
 @end

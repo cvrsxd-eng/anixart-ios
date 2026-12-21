@@ -15,6 +15,120 @@
 #import "ReleasesHistoryTableViewController.h"
 #import "CollectionsCollectionViewController.h"
 
+#import "ReleaseViewController.h"
+
+@interface SortedBookmarkList : UIViewController {
+    anixart::ProfileID _owner;
+    anixart::Profile::ListStatus _status;
+    anixart::Profile::ListSort _sort;
+}
+@property(nonatomic, strong) ReleasesPageableDataProvider *provider;
+@property(nonatomic, strong) UIButton *sortButton;
+@property(nonatomic, strong) UIButton *randomButton;
+@property(nonatomic, strong) UILabel *counter;
+-(instancetype)initWithOwner:(anixart::ProfileID)owner status:(anixart::Profile::ListStatus)status;
+@end
+
+@implementation SortedBookmarkList
+-(instancetype)initWithOwner:(anixart::ProfileID)owner status:(anixart::Profile::ListStatus)status {
+    self = [super init];
+    if (!self) return nil;
+    _owner = owner;
+    _status = status;
+    NSInteger saved = [NSUserDefaults.standardUserDefaults integerForKey:[self sortKey]];
+    _sort = saved >= 1 && saved <= 6 ? static_cast<anixart::Profile::ListSort>(saved) : anixart::Profile::ListSort::Ascending;
+    return self;
+}
+-(NSString*)sortKey {
+    return [NSString stringWithFormat:@"bookmarks.order.%d",(int)_status];
+}
+-(anixart::Pageable<anixart::Release>::UPtr)pagesForOrder {
+    auto *api = [[LibanixartApi sharedInstance] getApi];
+    return api->releases().profile_list(_owner, _status, _sort, 0);
+}
+-(void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = [AppColorProvider backgroundColor];
+    _counter = [UILabel new];
+    _counter.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+    _counter.textColor = [AppColorProvider textSecondaryColor];
+    _counter.adjustsFontSizeToFitWidth = YES;
+    _sortButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    _sortButton.showsMenuAsPrimaryAction = YES;
+    _sortButton.contentEdgeInsets = UIEdgeInsetsMake(0,12,0,12);
+    _sortButton.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+    _sortButton.titleLabel.adjustsFontSizeToFitWidth = YES;
+    _randomButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [_randomButton setImage:[UIImage systemImageNamed:@"shuffle"] forState:UIControlStateNormal];
+    _randomButton.accessibilityLabel = @"Случайный релиз среди загруженных";
+    _randomButton.enabled = NO;
+    [_randomButton addTarget:self action:@selector(openRandom) forControlEvents:UIControlEventTouchUpInside];
+    for (UIButton *button in @[_randomButton,_sortButton]) {
+        button.backgroundColor = [AppColorProvider foregroundColor1];
+        button.tintColor = [AppColorProvider textSecondaryColor];
+        button.layer.cornerRadius = 20;
+    }
+    [_randomButton.widthAnchor constraintEqualToConstant:48].active = YES;
+    [_counter setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    UIStackView *controls = [[UIStackView alloc] initWithArrangedSubviews:@[_counter,_sortButton,_randomButton]];
+    controls.spacing = 8;
+    [self.view addSubview:controls];
+    controls.translatesAutoresizingMaskIntoConstraints = NO;
+    [self buildMenu];
+    _provider = [[ReleasesPageableDataProvider alloc] initWithPages:[self pagesForOrder]];
+    __weak SortedBookmarkList *weakSelf = self;
+    _provider.emptyHint = @"В этом списке пока нет релизов.";
+    _provider.countChanged = ^(NSInteger total) {
+        SortedBookmarkList *owner = weakSelf;
+        NSInteger loaded = [owner.provider getItemsCount];
+        owner.counter.text = total >= loaded ? [NSString stringWithFormat:@"%ld всего",(long)total] : [NSString stringWithFormat:@"%ld загружено",(long)loaded];
+        owner.randomButton.enabled = loaded > 0;
+    };
+    ReleasesViewController *list = [[ReleasesViewController alloc] initWithReleasesPageableDataProvider:_provider];
+    [self addChildViewController:list];
+    [self.view addSubview:list.view];
+    list.view.translatesAutoresizingMaskIntoConstraints = NO;
+    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [controls.topAnchor constraintEqualToAnchor:safe.topAnchor constant:8],
+        [controls.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
+        [controls.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
+        [controls.heightAnchor constraintEqualToConstant:40],
+        [list.view.topAnchor constraintEqualToAnchor:controls.bottomAnchor constant:4],
+        [list.view.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [list.view.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [list.view.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]
+    ]];
+    [list didMoveToParentViewController:self];
+}
+-(void)buildMenu {
+    NSArray *names = @[@"По добавлению ↓",@"По добавлению ↑",@"По выходу ↓",@"По выходу ↑",@"Название Я–А",@"Название А–Я"];
+    NSMutableArray *actions = [NSMutableArray array];
+    __weak SortedBookmarkList *weakSelf = self;
+    for (NSInteger i=1;i<=6;++i) {
+        UIAction *action = [UIAction actionWithTitle:names[i-1] image:nil identifier:nil handler:^(UIAction *item) {
+            SortedBookmarkList *list = weakSelf;
+            if (!list || (int)list->_sort == i) return;
+            list->_sort = static_cast<anixart::Profile::ListSort>(i);
+            [NSUserDefaults.standardUserDefaults setInteger:i forKey:list.sortKey];
+            [list buildMenu];
+            list.randomButton.enabled = NO;
+            [list.provider setPages:[list pagesForOrder]];
+        }];
+        if ((int)_sort == i) action.state = UIMenuElementStateOn;
+        [actions addObject:action];
+    }
+    [_sortButton setTitle:names[(int)_sort-1] forState:UIControlStateNormal];
+    _sortButton.menu = [UIMenu menuWithChildren:actions];
+}
+-(void)openRandom {
+    NSUInteger count = [_provider getItemsCount];
+    if (!count) return;
+    auto release = [_provider getReleaseAtIndex:arc4random_uniform((uint32_t)count)];
+    if (release) [self.navigationController pushViewController:[[ReleaseViewController alloc] initWithReleaseID:release->id] animated:YES];
+}
+@end
+
 @interface ReleasesHistoryViewController : ReleasesViewController
 
 @end
@@ -110,7 +224,7 @@
             results = [[ReleasesViewController alloc]
                 initWithPages:search.profile_list_search(statuses[index - 3], request, 0)];
     }
-    results.title = [NSString stringWithFormat:@"%@ � %@", names[index], query];
+    results.title = [NSString stringWithFormat:@"%@ · %@", names[index], query];
     return results;
 }
 -(void)setupLayout {
@@ -118,16 +232,15 @@
 }
 
 -(NSArray<UIViewController*>*)getProfileListsViewControllers {
-    NSMutableArray* view_controllers = [NSMutableArray arrayWithArray:@[
-        [[ReleasesViewController alloc] initWithPages:_api_proxy.api->releases().profile_list(_profile_id,  anixart::Profile::ListStatus::Watching, _lists_sort, 0)],
-        [[ReleasesViewController alloc] initWithPages:_api_proxy.api->releases().profile_list(_profile_id, anixart::Profile::ListStatus::Plan, _lists_sort, 0)],
-        [[ReleasesViewController alloc] initWithPages:_api_proxy.api->releases().profile_list(_profile_id, anixart::Profile::ListStatus::Watched, _lists_sort, 0)],
-        [[ReleasesViewController alloc] initWithPages:_api_proxy.api->releases().profile_list(_profile_id, anixart::Profile::ListStatus::HoldOn, _lists_sort, 0)],
-        [[ReleasesViewController alloc] initWithPages:_api_proxy.api->releases().profile_list(_profile_id, anixart::Profile::ListStatus::Dropped, _lists_sort, 0)]
-    ]];
+    using Status = anixart::Profile::ListStatus;
+    NSMutableArray *view_controllers = [NSMutableArray array];
+    for (Status status : {Status::Watching, Status::Plan, Status::Watched, Status::HoldOn, Status::Dropped}) {
+        [view_controllers addObject:[[SortedBookmarkList alloc] initWithOwner:_profile_id status:status]];
+    }
     if (_is_my_profile) {
-        [view_controllers insertObject:
-         [[ReleasesViewController alloc] initWithPages:_api_proxy.api->releases().profile_favorites(_profile_id, _lists_sort, 0, 0)] atIndex:0];
+        ReleasesPageableDataProvider *favorites = [[ReleasesPageableDataProvider alloc] initWithPages:_api_proxy.api->releases().profile_favorites(_profile_id, _lists_sort, 0, 0)];
+        favorites.emptyHint = @"Добавляй понравившиеся аниме в избранное, чтобы не потерять";
+        [view_controllers insertObject:[[ReleasesViewController alloc] initWithReleasesPageableDataProvider:favorites] atIndex:0];
         [view_controllers insertObject:[[ReleasesHistoryTableViewController alloc] initWithTableView:[UITableView new] pages:_api_proxy.api->releases().get_history(0)] atIndex:0];
         [view_controllers insertObject:[[CollectionsCollectionViewController alloc] initWithPages:_api_proxy.api->collections().my_favorite_collections(0) axis:UICollectionViewScrollDirectionVertical] atIndex:0];
     }

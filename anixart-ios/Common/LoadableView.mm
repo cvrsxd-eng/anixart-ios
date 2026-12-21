@@ -58,7 +58,6 @@
 
 -(void)setupLayout {
     _error_label.textColor = [AppColorProvider textColor];
-    [_error_button setTitleColor:[AppColorProvider textColor] forState:UIControlStateNormal];
     _error_button.backgroundColor = [AppColorProvider controlSurface];
     [_error_button setTitleColor:[AppColorProvider textColor] forState:UIControlStateNormal];
 }
@@ -136,27 +135,107 @@
 
 }
 
+static NSUInteger loaded, hits, failures, retries, staticHits;
+static NSString *lastFailure;
+static NSCache<NSURL*, UIImage*> *imageCache;
+static NSURLSession *imageSession;
+
++(void)initialize {
+    if (self != LoadableImageView.class) return;
+    imageCache = [NSCache new];
+    imageCache.totalCostLimit = 48 * 1024 * 1024;
+    NSURLSessionConfiguration *config = NSURLSessionConfiguration.defaultSessionConfiguration;
+    config.URLCache = [[NSURLCache alloc] initWithMemoryCapacity:8388608 diskCapacity:134217728 diskPath:@"AnixartPosters"];
+    config.HTTPShouldSetCookies = NO;
+    config.timeoutIntervalForRequest = 10;
+    config.timeoutIntervalForResource = 20;
+    config.HTTPMaximumConnectionsPerHost = 5;
+    config.waitsForConnectivity = YES;
+    imageSession = [NSURLSession sessionWithConfiguration:config];
+}
++(NSString*)diagnostics {
+    return [NSString stringWithFormat:@"Загружено  %lu\nИз static.anixart.tv  %lu\nИз памяти  %lu\nПовторы  %lu\nОшибки  %lu\n\nПоследняя ошибка\n%@",
+        (unsigned long)loaded, (unsigned long)staticHits, (unsigned long)hits, (unsigned long)retries, (unsigned long)failures, lastFailure ?: @"—"];
+}
++(void)clearImageCache {
+    [imageCache removeAllObjects];
+    [imageSession.configuration.URLCache removeAllCachedResponses];
+    loaded = hits = failures = retries = staticHits = 0;
+    lastFailure = nil;
+}
 -(void)tryLoadImageWithURL:(NSURL*)url {
     NSUInteger generation = ++_imageGeneration;
     [_url_load_task cancel];
     _url_load_task = nil;
     self.image = nil;
-    if (!url) {
+    if (!url.host.length) {
+        [_loadable_view endLoading];
+        return;
+    }
+    // Only public poster paths can be shared with the Android static host.
+    NSURL *primary = url;
+    NSInteger mode = [NSUserDefaults.standardUserDefaults integerForKey:@"images.posterMode"];
+    if (mode != 1 && [url.host.lowercaseString isEqualToString:@"s.anixmirai.com"] &&
+        [url.scheme.lowercaseString isEqualToString:@"https"] && !url.query && !url.fragment &&
+        !url.user && !url.password && !url.port && [url.path hasPrefix:@"/posters/"] &&
+        url.pathComponents.count == 3) {
+        NSURLComponents *parts = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
+        parts.host = @"static.anixart.tv";
+        primary = parts.URL ?: url;
+    }
+    NSURL *key = mode == 2 ? primary : url;
+    UIImage *cached = [imageCache objectForKey:key];
+    if (cached) {
+        ++hits;
+        self.image = cached;
         [_loadable_view endLoading];
         return;
     }
     [_loadable_view startLoading];
+    [self fetchImage:primary original:key generation:generation retry:NO];
+}
+-(void)fetchImage:(NSURL*)url original:(NSURL*)original generation:(NSUInteger)generation retry:(BOOL)retry {
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+    [request setValue:@"image/webp,image/jpeg,image/png,image/*;q=0.8" forHTTPHeaderField:@"Accept"];
+    request.cachePolicy = retry ? NSURLRequestReloadIgnoringLocalCacheData : NSURLRequestUseProtocolCachePolicy;
     __weak LoadableImageView *weakSelf = self;
-    _url_load_task = [[NSURLSession sharedSession] dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-        UIImage *image = !error && data.length ? [UIImage imageWithData:data] : nil;
+    _url_load_task = [imageSession dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class] ? [(NSHTTPURLResponse*)response statusCode] : 0;
+        BOOL ok = !error && status >= 200 && status < 300;
+        UIImage *image = ok && data.length ? [UIImage imageWithData:data] : nil;
+        if (!image && error) {
+            NSCachedURLResponse *saved = [imageSession.configuration.URLCache cachedResponseForRequest:request];
+            if (saved.data.length) image = [UIImage imageWithData:saved.data];
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
             LoadableImageView *view = weakSelf;
             if (!view || generation != view.imageGeneration) return;
             view.url_load_task = nil;
-            view.image = image ?: [UIImage systemImageNamed:@"photo"];
+            if (image) {
+                ++loaded;
+                if ([url.host isEqualToString:@"static.anixart.tv"]) ++staticHits;
+                [imageCache setObject:image forKey:original cost:(NSUInteger)(image.size.width * image.size.height * image.scale * image.scale * 4)];
+                view.image = image;
+            } else if (!retry && (![url isEqual:original] || error || status >= 500 || status == 408 || ok)) {
+                ++retries;
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+                    LoadableImageView *current = weakSelf;
+                    if (current && generation == current.imageGeneration)
+                        [current fetchImage:original original:original generation:generation retry:YES];
+                });
+                return;
+            } else {
+                ++failures;
+                NSString *reason = error ? [NSString stringWithFormat:@"%@ %ld", error.domain, (long)error.code] :
+                    [NSString stringWithFormat:@"HTTP %ld · %@", (long)status, response.MIMEType ?: @"—"];
+                lastFailure = [NSString stringWithFormat:@"%@\n%@", url.host, reason];
+            }
             [view.loadable_view endLoading];
         });
     }];
     [_url_load_task resume];
+}
+-(void)dealloc {
+    [_url_load_task cancel];
 }
 @end

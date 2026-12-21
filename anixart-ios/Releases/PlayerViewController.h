@@ -1,24 +1,20 @@
-//
-//  PlayerViewController.h
-//  iOSAnixart
-//
-//  Created by Toilettrauma on 07.10.2024.
-//
-
+#pragma once
 #import <UIKit/UIKit.h>
-#import <AVKit/AVKit.h>
 #import "LibanixartApi.h"
 
-@interface PlayerController : NSObject <AVPictureInPictureControllerDelegate, AVPlayerViewControllerDelegate>
-@property(nonatomic, readonly, retain, getter = getPlayer) AVPlayerViewController* player;
+@interface PlayerViewController : UIViewController
+-(instancetype)initWithRelease:(anixart::ReleaseID)releaseID
+                          type:(anixart::EpisodeTypeID)typeID
+                        source:(anixart::EpisodeSourceID)sourceID
+                         title:(NSString*)title
+                      typeName:(NSString*)typeName
+                    sourceName:(NSString*)sourceName
+                      episodes:(const std::vector<anixart::Episode::Ptr>&)episodes
+                         index:(NSInteger)index;
++(NSDictionary*)lastSession:(anixart::ReleaseID)releaseID;
++(double)progressForRelease:(anixart::ReleaseID)releaseID source:(anixart::EpisodeSourceID)sourceID position:(int32_t)position;
++(NSString*)timeString:(double)seconds;
+@end
 
--(instancetype)init;
-
--(void)playWithReleaseID:(anixart::ReleaseID)release_id sourceID:(anixart::EpisodeSourceID)source_id position:(long)position autoShow:(BOOL)auto_show completion:(void(^)(BOOL errored))completion_handler;
--(void)playWithURL:(NSURL*)url;
-
--(AVPlayerViewController*)getPlayer;
-
-+(instancetype)sharedInstance;
-
+@interface PlaybackSettingsController : UITableViewController
 @end

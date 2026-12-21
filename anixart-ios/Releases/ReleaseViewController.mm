@@ -12,6 +12,8 @@
 #import "AppDataController.h"
 #import "StringCvt.h"
 #import "TypeSelectViewController.h"
+#import "PlayerViewController.h"
+#import "EpisodeSelectViewController.h"
 #import "LoadableView.h"
 #import "TimeCvt.h"
 #import "DynamicTableView.h"
@@ -1236,8 +1238,41 @@
     }];
 }
 
+-(void)chooseTranslation {
+    TypeSelectViewController *types = [[TypeSelectViewController alloc] initWithReleaseID:_release->id];
+    types.releaseTitle = TO_NSSTRING(_release->title_ru);
+    [self.navigationController pushViewController:types animated:YES];
+}
+
 -(IBAction)onPlayButtonPressed:(UIButton*)sender {
-    [self.navigationController pushViewController:[[TypeSelectViewController alloc] initWithReleaseID:_release->id] animated:YES];
+    if (!_release) return;
+    if (_release->is_play_disabled) {
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Просмотр недоступен" message:nil preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"Закрыть" style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:alert animated:YES completion:nil];
+        return;
+    }
+    NSDictionary *saved = [PlayerViewController lastSession:_release->id];
+    if (!saved || [NSUserDefaults.standardUserDefaults boolForKey:@"player.startOver"]) {
+        [self chooseTranslation];
+        return;
+    }
+    auto sourceID = anixart::EpisodeSourceID([saved[@"source"] longLongValue]);
+    double time = [PlayerViewController progressForRelease:_release->id source:sourceID position:[saved[@"position"] intValue]];
+    NSString *details = [NSString stringWithFormat:@"%@ · %@ · %@", saved[@"episode"],saved[@"voice"],saved[@"server"]];
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:details message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    NSString *resume = [NSString stringWithFormat:@"Продолжить с %@",[PlayerViewController timeString:time]];
+    [sheet addAction:[UIAlertAction actionWithTitle:resume style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        EpisodeSelectViewController *episodes = [[EpisodeSelectViewController alloc] initWithReleaseID:self->_release->id typeID:anixart::EpisodeTypeID([saved[@"type"] longLongValue]) typeName:saved[@"voice"] sourceID:sourceID sourceName:saved[@"server"]];
+        episodes.releaseTitle = TO_NSSTRING(self->_release->title_ru);
+        episodes.initialPosition = saved[@"position"];
+        [self.navigationController pushViewController:episodes animated:YES];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Выбрать озвучку и серию" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { [self chooseTranslation]; }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Отмена" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = sender;
+    sheet.popoverPresentationController.sourceRect = sender.bounds;
+    [self presentViewController:sheet animated:YES completion:nil];
 }
 -(IBAction)onBookmarkButtonPressed:(UIButton*)sender {
     BOOL to_bookmark_on = !_release->is_favorite;

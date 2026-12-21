@@ -12,6 +12,7 @@
 
 @interface SegmentedPageViewController : UIViewController
 
+@property(nonatomic, strong) UIButton *leadingButton;
 @property(nonatomic, readonly) NSInteger current_page_index;
 -(void)setPageViewControllers:(NSArray<UIViewController*>*)page_view_controllers;
 -(void)setSegmentTitles:(NSArray<NSString*>*)segment_titles;

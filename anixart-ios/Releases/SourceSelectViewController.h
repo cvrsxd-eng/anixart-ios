@@ -10,5 +10,6 @@
 
 @interface SourceSelectViewController : UIViewController <UITableViewDelegate, UITableViewDataSource>
 
+@property(nonatomic, copy) NSString *releaseTitle;
 -(instancetype)initWithReleaseID:(anixart::ReleaseID)release_id typeID:(anixart::EpisodeTypeID)type_id typeName:(NSString*)type_name;
 @end

@@ -199,6 +199,9 @@
     _bookmarks_search_view_controller.delegate = self;
     _bookmarks_search_view_controller.search_bar_placeholder = NSLocalizedString(@"app.bookmarks.search_bar.placeholder", "");
     
+    _main_search_view_controller.compactHeader = YES;
+    _discover_search_view_controller.compactHeader = YES;
+    _bookmarks_search_view_controller.compactHeader = YES;
     _profile_search_view_controller = [[SearchViewController alloc] initWithContentViewController:[[ProfileViewController alloc] initWithMyProfile]];
     _profile_search_view_controller.data_source = self;
     _profile_search_view_controller.delegate = self;
@@ -241,11 +244,34 @@
         UIBarButtonItem *profile = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"person.crop.circle"]
             style:UIBarButtonItemStylePlain target:self action:@selector(openProfile)];
         profile.accessibilityLabel = NSLocalizedString(@"anixart.profile", @"");
-        tabs[i].topViewController.navigationItem.leftBarButtonItem = profile;
+        UIViewController *root = tabs[i].topViewController;
+        if (i < 4) {
+            UIImageView *logo = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"BrandMark"]];
+            logo.layer.cornerRadius = 12;
+            logo.clipsToBounds = YES;
+            logo.accessibilityLabel = @"Anixart";
+            root.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:logo];
+            UIBarButtonItem *settings = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"gearshape"]
+                style:UIBarButtonItemStylePlain target:self action:@selector(openSettings)];
+            settings.accessibilityLabel = @"Настройки";
+            if (i < 3) {
+                UIBarButtonItem *search = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemSearch
+                    target:root action:@selector(beginSearching)];
+                root.navigationItem.rightBarButtonItems = @[profile,search,settings];
+            } else {
+                root.navigationItem.rightBarButtonItems = @[profile,settings];
+            }
+        } else {
+            root.navigationItem.leftBarButtonItem = profile;
+        }
     }
     [self setViewControllers:tabs];
 }
 
+-(void)openSettings {
+    UINavigationController *nav = (UINavigationController*)self.selectedViewController;
+    [nav pushViewController:[SettingsViewController new] animated:YES];
+}
 -(void)openProfile {
     [self.view endEditing:YES];
     [self presentViewController:_profile_nav_controller animated:YES completion:nil];

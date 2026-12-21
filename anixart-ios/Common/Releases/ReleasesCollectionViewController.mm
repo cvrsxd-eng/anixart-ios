@@ -223,6 +223,7 @@
     _loadable_view.delegate = self;
     
     _empty_label = [UILabel new];
+    _empty_label.numberOfLines = 0;
     _empty_label.text = NSLocalizedString(@"app.common.load_empty", "");
     _empty_label.hidden = YES;
     _empty_label.textAlignment = NSTextAlignmentCenter;
@@ -249,6 +250,7 @@
         [_empty_label.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.view.leadingAnchor],
         [_empty_label.trailingAnchor constraintLessThanOrEqualToAnchor:self.view.trailingAnchor],
         [_empty_label.bottomAnchor constraintLessThanOrEqualToAnchor:self.view.bottomAnchor],
+        [_empty_label.widthAnchor constraintLessThanOrEqualToAnchor:self.view.widthAnchor multiplier:.83],
         [_empty_label.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
         [_empty_label.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor],
     ]];
@@ -327,8 +329,13 @@
     
     [cell setImageUrl:image_url];
     [cell setTitle:TO_NSSTRING(release->title_ru)];
+    if (_axis == UICollectionViewScrollDirectionHorizontal) {
+        int count = MAX(release->episodes_released,release->episodes_total);
+        episode_count = count > 0 ? [NSString stringWithFormat:@"%d эп",count] : @"? эп";
+        if (release->grade > 0) episode_count = [episode_count stringByAppendingFormat:@" • %.1f", release->grade];
+    }
     [cell setSetEpisodeCount:episode_count];
-    [cell setRating:release->grade];
+    [cell setRating:_axis == UICollectionViewScrollDirectionHorizontal ? 0 : release->grade];
     [cell setListStatus:release->profile_list_status];
     return cell;
 }
@@ -370,11 +377,13 @@
 }
 
 -(void)didUpdateDataForPageableDataProvider:(PageableDataProvider*)pageable_data_provider {
+    _empty_label.hidden = YES;
     [self reloadData];
 }
 
 -(void)pageableDataProvider:(PageableDataProvider*)pageable_data_provider didLoadPageAtIndex:(NSInteger)page_index {
     [_collection_view.refreshControl endRefreshing];
+    if (![_data_provider getItemsCount]) _empty_label.attributedText = [_data_provider emptyMessage];
     [_loadable_view endLoading];
     _empty_label.hidden = [_data_provider getItemsCount] != 0;
     [self reloadData];

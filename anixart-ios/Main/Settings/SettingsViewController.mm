@@ -5,10 +5,12 @@
 //  Created by Toilettrauma on 06.04.2025.
 //
 
+#import "PlayerViewController.h"
 #import <Foundation/Foundation.h>
 #import "SettingsViewController.h"
 #import "LibanixartApi.h"
 #import "AppColor.h"
+#import "LoadableView.h"
 #import "StringCvt.h"
 #import "SettingsProfileViewController.h"
 #import "CustomTableViewCells.h"
@@ -40,12 +42,20 @@
     [self setup];
     [self setupLayout];
 }
+-(void)imageDiagnostics {
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Загрузка изображений" message:[LoadableImageView diagnostics] preferredStyle:UIAlertControllerStyleAlert];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Очистить кэш" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        [LoadableImageView clearImageCache];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:sheet animated:YES completion:nil];
+}
 -(void)setup {
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"photo"] style:UIBarButtonItemStylePlain target:self action:@selector(imageDiagnostics)];
+    self.navigationItem.rightBarButtonItem.accessibilityLabel = @"Загрузка изображений";
     self.navigationItem.title = NSLocalizedString(@"app.settings.title", "");
     
     _content_table_view = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
-    [_content_table_view registerClass:TransitionTableViewCell.class forCellReuseIdentifier:[TransitionTableViewCell getIdentifier]];
-    [_content_table_view registerClass:SwitchTableViewCell.class forCellReuseIdentifier:[SwitchTableViewCell getIdentifier]];
     _content_table_view.dataSource = self;
     _content_table_view.delegate = self;
     
@@ -64,147 +74,121 @@
     _content_table_view.backgroundColor = [AppColorProvider backgroundColor];
 }
 
--(NSInteger)numberOfSectionsInTableView:(UITableView *)table_view {
-    return 4;
+-(void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [_content_table_view reloadData];
 }
--(NSInteger)tableView:(UITableView *)table_view numberOfRowsInSection:(NSInteger)section {
-    switch (section) {
-        case 0:
-            return 2;
-        case 1:
-            return 4;
-        case 2:
-            return 1;
-        case 3:
-            return 2;
-    }
-    return 0;
+-(NSInteger)numberOfSectionsInTableView:(UITableView*)table { return 4; }
+-(NSInteger)tableView:(UITableView*)table numberOfRowsInSection:(NSInteger)section {
+    const NSInteger rows[] = {1, 4, 2, 2};
+    return rows[section];
 }
--(CGFloat)tableView:(UITableView *)table_view heightForRowAtIndexPath:(NSIndexPath *)index_path {
-    return 50;
+-(CGFloat)tableView:(UITableView*)table heightForRowAtIndexPath:(NSIndexPath*)index {
+    return 78;
 }
-- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    switch (section) {
-        case 2:
-            return NSLocalizedString(@"app.settings.alternative_connection.footer", "");
-    }
-    return nil;
-}
--(UITableViewCell *)tableView:(UITableView *)table_view cellForRowAtIndexPath:(NSIndexPath *)index_path {
-    NSInteger section = index_path.section;
-    NSInteger row = index_path.row;
-    if (section == 0) {
-        if (row == 0) {
-            TransitionTableViewCell* cell = [table_view dequeueReusableCellWithIdentifier:[TransitionTableViewCell getIdentifier]];
-            
-            [cell setName:NSLocalizedString(@"app.settings.profile.name", "")];
-            [cell setContent:nil];
-            [cell setImage:[UIImage systemImageNamed:@"person.fill"] tintColor:[UIColor whiteColor] color:[UIColor systemRedColor]];
-            return cell;
-        }
-        if (row == 1) {
-            TransitionTableViewCell* cell = [table_view dequeueReusableCellWithIdentifier:[TransitionTableViewCell getIdentifier]];
-            
-            [cell setName:NSLocalizedString(@"app.settings.privacy_and_security.name", "")];
-            [cell setContent:nil];
-            [cell setImage:[UIImage systemImageNamed:@"lock.fill"] tintColor:[UIColor whiteColor] color:[UIColor systemGrayColor]];
-            return cell;
-        }
-    }
-    if (section == 1) {
-        if (row == 0) {
-            TransitionTableViewCell* cell = [table_view dequeueReusableCellWithIdentifier:[TransitionTableViewCell getIdentifier]];
-            
-            [cell setName:NSLocalizedString(@"app.settings.appearance.name", "")];
-            [cell setContent:nil];
-            [cell setImage:[UIImage systemImageNamed:@"eye.fill"] tintColor:[UIColor whiteColor] color:[UIColor systemIndigoColor]];
-            return cell;
-        }
-        if (row == 1) {
-            TransitionTableViewCell* cell = [table_view dequeueReusableCellWithIdentifier:[TransitionTableViewCell getIdentifier]];
-            
-            [cell setName:NSLocalizedString(@"app.settings.notifications.name", "")];
-            [cell setContent:nil];
-            [cell setImage:[UIImage systemImageNamed:@"bell.fill"] tintColor:[UIColor whiteColor] color:[UIColor systemPurpleColor]];
-            return cell;
-        }
-        if (row == 2) {
-            TransitionTableViewCell* cell = [table_view dequeueReusableCellWithIdentifier:[TransitionTableViewCell getIdentifier]];
-            
-            [cell setName:NSLocalizedString(@"app.settings.data_control.name", "")];
-            [cell setContent:nil];
-            [cell setImage:[UIImage systemImageNamed:@"externaldrive.fill"] tintColor:[UIColor whiteColor] color:[UIColor systemGreenColor]];
-            return cell;
-        }
-        if (row == 3) {
-            TransitionTableViewCell* cell = [table_view dequeueReusableCellWithIdentifier:[TransitionTableViewCell getIdentifier]];
-            
-            [cell setName:NSLocalizedString(@"app.settings.playback.name", "")];
-            [cell setContent:nil];
-            [cell setImage:[UIImage systemImageNamed:@"arrowtriangle.right.fill"] tintColor:[UIColor whiteColor] color:[UIColor systemBlueColor]];
-            return cell;
-        }
-    }
-    if (section == 2) {
-        if (row == 0) {
-            SwitchTableViewCell* cell = [table_view dequeueReusableCellWithIdentifier:[SwitchTableViewCell getIdentifier]];
-            
-            [cell setContent:NSLocalizedString(@"app.settings.alternative_connection.name", "")];
-            [cell setOn:[_app_settings_controller getAlternativeConnection]];
-            [cell setHandler:^(BOOL is_on) {
-                [self onAlternativeConnectionSwitched:is_on];
-            }];
-            return cell;
-        }
-    }
+-(NSString*)tableView:(UITableView*)table titleForFooterInSection:(NSInteger)section {
+    if (section == 2) return NSLocalizedString(@"app.settings.alternative_connection.footer", @"");
     if (section == 3) {
-        if (row == 0) {
-            TransitionTableViewCell* cell = [table_view dequeueReusableCellWithIdentifier:[TransitionTableViewCell getIdentifier]];
-            
-            [cell setName:NSLocalizedString(@"app.settings.help.name", "")];
-            [cell setContent:nil];
-            [cell setImage:[UIImage systemImageNamed:@"questionmark"] tintColor:[UIColor whiteColor] color:[UIColor systemGrayColor]];
-            return cell;
-        }
-        if (row == 1) {
-            TransitionTableViewCell* cell = [table_view dequeueReusableCellWithIdentifier:[TransitionTableViewCell getIdentifier]];
-            
-            [cell setName:NSLocalizedString(@"app.settings.rules.name", "")];
-            [cell setContent:nil];
-            [cell setImage:[UIImage systemImageNamed:@"shield.fill"] tintColor:[UIColor whiteColor] color:[UIColor systemPinkColor]];
-            return cell;
-        }
+        NSDictionary *info = NSBundle.mainBundle.infoDictionary;
+        return [NSString stringWithFormat:@"Версия %@  Сборка %@",info[@"CFBundleShortVersionString"],info[@"CFBundleVersion"]];
     }
-    
-    // should never reach here
     return nil;
 }
-
--(void)tableView:(UITableView *)table_view didSelectRowAtIndexPath:(NSIndexPath *)index_path {
-    NSInteger section = index_path.section;
-    NSInteger row = index_path.row;
-    [table_view deselectRowAtIndexPath:index_path animated:YES];
-    
-    if (section == 0) {
-        if (row == 0) {
-            [self onProfileSelected];
-        }
-        if (row == 1) {
-            [self onPrivacyAndSectitySelected];
+-(UITableViewCell*)tableView:(UITableView*)table cellForRowAtIndexPath:(NSIndexPath*)index {
+    UITableViewCell *cell = [table dequeueReusableCellWithIdentifier:@"settings"];
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"settings"];
+    cell.backgroundColor = [AppColorProvider foregroundColor1];
+    cell.textLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightMedium];
+    cell.textLabel.textColor = [AppColorProvider textColor];
+    cell.detailTextLabel.textColor = [AppColorProvider textSecondaryColor];
+    cell.detailTextLabel.font = [UIFont systemFontOfSize:14];
+    cell.detailTextLabel.numberOfLines = 2;
+    cell.accessoryView = nil;
+    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+    NSString *icon;
+    if (index.section == 0) {
+        icon = @"moon.fill";
+        cell.textLabel.text = @"Тема приложения";
+        using Theme = app_settings::Appearance::Theme;
+        auto theme = [_app_settings_controller getTheme];
+        cell.detailTextLabel.text = theme == Theme::System ? @"Системная" : (theme == Theme::Dark ? @"Тёмная" : @"Светлая");
+    } else if (index.section == 1) {
+        icon = @[@"bell.fill",@"play.circle.fill",@"paintpalette.fill",@"externaldrive.fill"][index.row];
+        cell.textLabel.text = @[@"Уведомления",@"Воспроизведение",@"Внешний вид",@"Данные и память"][index.row];
+        cell.detailTextLabel.text = @[@"Системные настройки iOS",@"Качество, скорость и переход к следующей серии",@"Тема и вид списков",@"Загрузка изображений и кэш"][index.row];
+    } else if (index.section == 2 && !index.row) {
+        icon = @"network";
+        cell.textLabel.text = NSLocalizedString(@"app.settings.alternative_connection.name", @"");
+        cell.detailTextLabel.text = @"Сервер API";
+        UISwitch *toggle = [UISwitch new];
+        toggle.on = [_app_settings_controller getAlternativeConnection];
+        [toggle addTarget:self action:@selector(changeConnection:) forControlEvents:UIControlEventValueChanged];
+        cell.accessoryType = UITableViewCellAccessoryNone;
+        cell.accessoryView = toggle;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    } else if (index.section == 2) {
+        icon = @"photo.fill";
+        cell.textLabel.text = @"Сервер постеров";
+        cell.detailTextLabel.text = [self posterModeTitle];
+    } else {
+        if (index.row == 1) {
+            icon = @"lock.fill";
+            cell.textLabel.text = NSLocalizedString(@"app.settings.privacy_and_security.name", @"");
+            cell.detailTextLabel.text = @"Почта и пароль";
+        } else {
+        icon = @"person.crop.circle.fill";
+        cell.textLabel.text = NSLocalizedString(@"app.settings.profile.name", @"");
+        cell.detailTextLabel.text = @"Редактировать профиль";
         }
     }
-    if (section == 1) {
-        if (row == 0) {
-            [self onAppearanceSelected];
+    UIImageSymbolConfiguration *size = [UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightMedium];
+    cell.imageView.image = [UIImage systemImageNamed:icon withConfiguration:size];
+    cell.imageView.tintColor = [AppColorProvider primaryColor];
+    return cell;
+}
+-(NSString*)posterModeTitle {
+    NSInteger mode = [NSUserDefaults.standardUserDefaults integerForKey:@"images.posterMode"];
+    return mode == 1 ? @"Исходный сервер" : (mode == 2 ? @"static.anixart.tv" : @"Автоматически");
+}
+-(void)changeConnection:(UISwitch*)toggle {
+    [_app_settings_controller setAlternativeConnection:toggle.on];
+}
+-(void)tableView:(UITableView*)table didSelectRowAtIndexPath:(NSIndexPath*)index {
+    [table deselectRowAtIndexPath:index animated:YES];
+    if (index.section == 0) {
+        UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Тема приложения" message:nil preferredStyle:UIAlertControllerStyleAlert];
+        NSArray *names = @[@"Системная",@"Тёмная",@"Светлая"];
+        for (NSInteger i=0; i<3; i++) {
+            [sheet addAction:[UIAlertAction actionWithTitle:names[i] style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+                using Theme = app_settings::Appearance::Theme;
+                [self.app_settings_controller setTheme:(i==0 ? Theme::System : (i==1 ? Theme::Dark : Theme::Light))];
+                [table reloadData];
+            }]];
         }
+        [sheet addAction:[UIAlertAction actionWithTitle:@"Отмена" style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:sheet animated:YES completion:nil];
+    } else if (index.section == 1) {
+        if (index.row == 0) [UIApplication.sharedApplication openURL:[NSURL URLWithString:UIApplicationOpenSettingsURLString] options:@{} completionHandler:nil];
+        if (index.row == 1) [self.navigationController pushViewController:[PlaybackSettingsController new] animated:YES];
+        if (index.row == 2) [self onAppearanceSelected];
+        if (index.row == 3) [self imageDiagnostics];
+    } else if (index.section == 2 && index.row == 1) {
+        UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Сервер постеров" message:@"Автоматический режим пробует статический сервер, затем исходный. Для проверки обнови список." preferredStyle:UIAlertControllerStyleAlert];
+        NSArray *names = @[@"Автоматически",@"Исходный сервер",@"static.anixart.tv"];
+        for (NSInteger i=0;i<3;i++) {
+            [sheet addAction:[UIAlertAction actionWithTitle:names[i] style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+                [NSUserDefaults.standardUserDefaults setInteger:i forKey:@"images.posterMode"];
+                [LoadableImageView clearImageCache];
+                [table reloadData];
+            }]];
+        }
+        [sheet addAction:[UIAlertAction actionWithTitle:@"Отмена" style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:sheet animated:YES completion:nil];
+    } else if (index.section == 3) {
+        if (index.row == 0) [self onProfileSelected];
+        else [self onPrivacyAndSectitySelected];
     }
-}
-
--(void)onLogoutItemSelected {
-    
-}
--(void)onChangeCustomStatusItemSelected {
-    
 }
 -(void)onProfileSelected {
     [self.navigationController pushViewController:[SettingsProfileViewController new] animated:YES];
@@ -214,10 +198,6 @@
 }
 -(void)onAppearanceSelected {
     [self.navigationController pushViewController:[SettingsAppearanceViewController new] animated:YES];
-}
-
--(void)onAlternativeConnectionSwitched:(BOOL)is_on {
-    [_app_settings_controller setAlternativeConnection:is_on];
 }
 
 @end

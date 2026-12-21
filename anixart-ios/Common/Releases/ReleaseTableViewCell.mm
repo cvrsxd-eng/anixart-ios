@@ -10,13 +10,16 @@
 #import "LoadableView.h"
 #import "AppColor.h"
 #import "StringCvt.h"
+#import "ProfileListsView.h"
 
 @interface ReleaseTableViewCell ()
 @property(nonatomic, retain) LoadableImageView* image_view;
 @property(nonatomic, retain) UILabel* title_label;
 @property(nonatomic, retain) UILabel* description_label;
 @property(nonatomic, retain) UILabel* ep_count_label;
-@property(nonatomic, retain) UILabel* rating_label;
+@property(nonatomic, strong) UILabel *badge;
+@property(nonatomic, strong) UILabel *dateLabel;
+@property(nonatomic, strong) UIButton *more;
 
 @end
 
@@ -46,100 +49,98 @@ static const CGFloat RATING_BADGE_HEIGHT = 35;
 -(instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuse_identifier {
     self = [super initWithStyle:style reuseIdentifier:reuse_identifier];
     
-    [self setup];
-    [self setupLayout];
-    
-    return self;
-}
-
--(void)setup {
+    if (!self) return nil;
+    self.backgroundColor = [AppColorProvider backgroundColor];
     _image_view = [LoadableImageView new];
-    _image_view.layer.cornerRadius = 8;
+    _image_view.backgroundColor = [AppColorProvider foregroundColor1];
+    _image_view.layer.cornerRadius = 16;
     _image_view.clipsToBounds = YES;
     _image_view.contentMode = UIViewContentModeScaleAspectFill;
-    _image_view.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(10, 0, 10, 0);
-    
     _title_label = [UILabel new];
     _title_label.numberOfLines = 2;
-    _title_label.font = [UIFont boldSystemFontOfSize:_title_label.font.pointSize];
-    
-    _ep_count_label = [UILabel new];
-    
-    _description_label = [UILabel new];
-    _description_label.numberOfLines = -1;
-    
-    _rating_label = [UILabel new];
-    _rating_label.layer.cornerRadius = RATING_BADGE_HEIGHT / 2;
-    _rating_label.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner;
-    _rating_label.layer.masksToBounds = YES;
-    _rating_label.textAlignment = NSTextAlignmentCenter;
-    
-    [self.contentView addSubview:_image_view];
-    [self.contentView addSubview:_title_label];
-    [self.contentView addSubview:_ep_count_label];
-    [self.contentView addSubview:_description_label];
-    [_image_view addSubview:_rating_label];
-    
-    _image_view.translatesAutoresizingMaskIntoConstraints = NO;
-    _title_label.translatesAutoresizingMaskIntoConstraints = NO;
-    _ep_count_label.translatesAutoresizingMaskIntoConstraints = NO;
-    _description_label.translatesAutoresizingMaskIntoConstraints = NO;
-    _rating_label.translatesAutoresizingMaskIntoConstraints = NO;
-    [NSLayoutConstraint activateConstraints:@[
-        [_image_view.centerYAnchor constraintEqualToAnchor:self.contentView.layoutMarginsGuide.centerYAnchor],
-        [_image_view.leadingAnchor constraintEqualToAnchor:self.contentView.layoutMarginsGuide.leadingAnchor],
-        [_image_view.heightAnchor constraintEqualToAnchor:self.contentView.layoutMarginsGuide.heightAnchor multiplier:0.93],
-        [_image_view.widthAnchor constraintEqualToAnchor:_image_view.heightAnchor multiplier:(10. / 16)],
-        
-        [_title_label.topAnchor constraintEqualToAnchor:_image_view.topAnchor],
-        [_title_label.leadingAnchor constraintEqualToAnchor:_image_view.trailingAnchor constant:15],
-        [_title_label.trailingAnchor constraintLessThanOrEqualToAnchor:self.layoutMarginsGuide.trailingAnchor],
-        
-        [_ep_count_label.topAnchor constraintEqualToAnchor:_title_label.bottomAnchor constant:5],
-        [_ep_count_label.leadingAnchor constraintEqualToAnchor:_title_label.leadingAnchor],
-        [_ep_count_label.trailingAnchor constraintLessThanOrEqualToAnchor:self.contentView.layoutMarginsGuide.trailingAnchor],
-        
-        [_description_label.topAnchor constraintEqualToAnchor:_ep_count_label.bottomAnchor constant:5],
-        [_description_label.leadingAnchor constraintEqualToAnchor:_title_label.leadingAnchor],
-        [_description_label.trailingAnchor constraintLessThanOrEqualToAnchor:self.contentView.layoutMarginsGuide.trailingAnchor],
-        [_description_label.bottomAnchor constraintLessThanOrEqualToAnchor:self.contentView.layoutMarginsGuide.bottomAnchor],
-        
-        [_rating_label.trailingAnchor constraintEqualToAnchor:_image_view.trailingAnchor],
-        [_rating_label.heightAnchor constraintEqualToConstant:RATING_BADGE_HEIGHT],
-        [_rating_label.widthAnchor constraintEqualToAnchor:_rating_label.heightAnchor],
-        [_rating_label.bottomAnchor constraintEqualToAnchor:_image_view.bottomAnchor],
-    ]];
-}
-
--(void)setupLayout {
-    _image_view.backgroundColor = [AppColorProvider foregroundColor1];
+    _title_label.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
     _title_label.textColor = [AppColorProvider textColor];
-    _description_label.textColor = [AppColorProvider textSecondaryColor];
+    _ep_count_label = [UILabel new];
+    _ep_count_label.font = [UIFont systemFontOfSize:14.5];
     _ep_count_label.textColor = [AppColorProvider textSecondaryColor];
-    _rating_label.textColor = [AppColorProvider textColor];
-    _rating_label.backgroundColor = [UIColor systemGrayColor];
+    _description_label = [UILabel new];
+    _description_label.numberOfLines = 4;
+    _description_label.font = [UIFont systemFontOfSize:14];
+    _description_label.textColor = UIColor.secondaryLabelColor;
+    _badge = [UILabel new];
+    _badge.textColor = UIColor.whiteColor;
+    _badge.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+    _badge.textAlignment = NSTextAlignmentCenter;
+    _badge.adjustsFontSizeToFitWidth = YES;
+    _badge.layer.cornerRadius = 10;
+    _badge.clipsToBounds = YES;
+    _dateLabel = [UILabel new];
+    _dateLabel.font = [UIFont systemFontOfSize:14];
+    _dateLabel.textAlignment = NSTextAlignmentCenter;
+    _dateLabel.textColor = [AppColorProvider textSecondaryColor];
+    _dateLabel.backgroundColor = [AppColorProvider foregroundColor1];
+    _dateLabel.layer.cornerRadius = 6;
+    _dateLabel.clipsToBounds = YES;
+    _more = [UIButton buttonWithType:UIButtonTypeSystem];
+    [_more setImage:[UIImage systemImageNamed:@"ellipsis"] forState:UIControlStateNormal];
+    _more.imageView.transform = CGAffineTransformMakeRotation(M_PI_2);
+    _more.tintColor = UIColor.secondaryLabelColor;
+    _more.showsMenuAsPrimaryAction = YES;
+    _more.accessibilityLabel = @"Действия";
+    for (UIView *v in @[_image_view,_title_label,_ep_count_label,_dateLabel,_description_label,_badge,_more])
+        [self.contentView addSubview:v];
+    return self;
 }
-
--(void)setImageUrl:(NSURL*)image_url {
-    [_image_view tryLoadImageWithURL:image_url];
+-(void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat width = self.contentView.bounds.size.width;
+    CGFloat poster = MIN(108, floor(width * .27)), x = 16 + poster + 21;
+    CGFloat space = MAX(1, width - x - 16);
+    _image_view.frame = CGRectMake(16, 15, poster, poster * 1.5);
+    _badge.frame = CGRectMake(21, CGRectGetMaxY(_image_view.frame) - 15, MAX(1,poster-10), 20);
+    _more.frame = CGRectMake(width - 44, 3, 44, 44);
+    CGFloat titleWidth = MAX(1,space-24);
+    CGFloat h = ceil([_title_label sizeThatFits:CGSizeMake(titleWidth, 45)].height);
+    _title_label.frame = CGRectMake(x, 14, titleWidth, MIN(44,h));
+    CGFloat y = CGRectGetMaxY(_title_label.frame)+5;
+    _ep_count_label.frame = CGRectMake(x,y,space,19);
+    y += 25;
+    if (!_dateLabel.hidden) {
+        _dateLabel.frame = CGRectMake(x,y,MIN(space,_dateLabel.intrinsicContentSize.width+16),26);
+        y += 32;
+    }
+    CGFloat maxHeight = MAX(0, self.contentView.bounds.size.height - 12 - y);
+    CGFloat bodyHeight = [_description_label sizeThatFits:CGSizeMake(space,maxHeight)].height;
+    _description_label.frame = CGRectMake(x,y,space,MIN(maxHeight,ceil(bodyHeight)));
 }
--(void)setTitle:(NSString*)title {
-    _title_label.text = title;
+-(void)configure:(anixart::Release::Ptr)release menu:(UIMenu*)menu {
+    [_image_view tryLoadImageWithURL:[NSURL URLWithString:TO_NSSTRING(release->image_url)]];
+    _title_label.text = TO_NSSTRING(release->title_ru);
+    _more.menu = menu;
+    _more.hidden = !menu;
+    int total = release->episodes_total, aired = MAX(0,release->episodes_released);
+    NSString *count = total > 0 ? [@(total) stringValue] : @"?";
+    BOOL upcoming = release->status == anixart::Release::Status::Upcoming;
+    NSString *episodes;
+    if (upcoming) episodes = [NSString stringWithFormat:@"Анонс  %@ эп",count];
+    else if (release->status == anixart::Release::Status::Ongoing || (aired && total > aired))
+        episodes = [NSString stringWithFormat:@"%d из %@ эп",aired,count];
+    else episodes = [NSString stringWithFormat:@"%@ эп",total > 0 || !aired ? count : [@(aired) stringValue]];
+    _ep_count_label.text = release->grade > 0 ? [episodes stringByAppendingFormat:@"  •  %.1f ★",release->grade] : episodes;
+    _dateLabel.text = !release->release_date.empty() ? TO_NSSTRING(release->release_date) : TO_NSSTRING(release->year);
+    _dateLabel.hidden = !upcoming || !_dateLabel.text.length;
+    _description_label.text = !release->description.empty() ? TO_NSSTRING(release->description) : (upcoming ? @"" : @"Описание не указано");
+    auto status = release->profile_list_status;
+    _badge.hidden = status == anixart::Profile::ListStatus::NotWatching;
+    if (!_badge.hidden) {
+        _badge.text = [ProfileListsView getListStatusName:status].lowercaseString;
+        _badge.backgroundColor = [[ProfileListsView getColorForListStatus:status] colorWithAlphaComponent:.92];
+    }
+    [self setNeedsLayout];
 }
--(void)setDescription:(NSString*)description; {
-    _description_label.text = description;
+-(void)showEpisode:(NSString*)episode time:(NSString*)time {
+    _dateLabel.hidden = YES;
+    _description_label.text = [NSString stringWithFormat:@"✓  %@\n\n◷  %@",episode ?: @"—",time ?: @"—"];
+    [self setNeedsLayout];
 }
-
--(void)setEpCount:(NSUInteger)ep_count totalEpCount:(NSUInteger)total_ep_count {
-    NSString* total_episodes_count = total_ep_count != 0 ? [@(total_ep_count) stringValue] : @"?";
-    _ep_count_label.text = [NSString stringWithFormat:@"%@: %@/%@", NSLocalizedString(@"app.release_search.ep_count.text", ""), [@(ep_count) stringValue], total_episodes_count];
-    [_ep_count_label sizeToFit];
-}
-
--(void)setRating:(double)rating {
-    rating = round(rating * 10) / 10;
-    _rating_label.text = [@(rating) stringValue];
-    _rating_label.backgroundColor = [ReleaseTableViewCell getBadgeColor:rating];
-}
-
 @end

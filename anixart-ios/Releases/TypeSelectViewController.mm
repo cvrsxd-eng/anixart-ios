@@ -28,7 +28,7 @@
 
 @end
 
-@interface TypeSelectViewController () {
+@interface TypeSelectViewController () <LoadableViewDelegate> {
     anixart::ReleaseID _release_id;
     std::vector<anixart::EpisodeType::Ptr> _types;
 }
@@ -137,11 +137,14 @@
     self.navigationItem.title = NSLocalizedString(@"app.type_select.nav_item.title", "");
     
     _loadable_view = [LoadableView new];
+    _loadable_view.delegate = self;
     
     [self.view addSubview:_loadable_view];
     
     _loadable_view.translatesAutoresizingMaskIntoConstraints = NO;
     [NSLayoutConstraint activateConstraints:@[
+        [_loadable_view.widthAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.widthAnchor],
+        [_loadable_view.heightAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.heightAnchor],
         [_loadable_view.centerYAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.centerYAnchor],
         [_loadable_view.centerXAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.centerXAnchor]
     ]];
@@ -172,6 +175,8 @@
     _table_view.backgroundColor = [AppColorProvider backgroundColor];
 }
 
+-(void)didReloadForLoadableView:(LoadableView*)view { [self loadTypes]; }
+
 -(void)loadTypes {
     [_loadable_view startLoading];
     
@@ -181,7 +186,16 @@
     } completion:^(BOOL errored) {
         [self->_loadable_view endLoadingWithErrored:errored];
         if (!errored) {
+            self->_loadable_view.hidden = YES;
             [self setup];
+            [self setupLayout];
+            if (self->_types.empty()) {
+                UILabel *empty = [UILabel new];
+                empty.textAlignment = NSTextAlignmentCenter;
+                empty.textColor = UIColor.secondaryLabelColor;
+                empty.text = @"Нет доступных озвучек";
+                self->_table_view.backgroundView = empty;
+            }
         }
     }];
 }
@@ -209,7 +223,9 @@
     NSInteger index = [index_path item];
     anixart::EpisodeType::Ptr& type = _types[index];
     
-    [self.navigationController pushViewController:[[SourceSelectViewController alloc] initWithReleaseID:_release_id typeID:type->id typeName:TO_NSSTRING(type->name)] animated:YES];
+    SourceSelectViewController *selector = [[SourceSelectViewController alloc] initWithReleaseID:_release_id typeID:type->id typeName:TO_NSSTRING(type->name)];
+    selector.releaseTitle = self.releaseTitle;
+    [self.navigationController pushViewController:selector animated:YES];
 }
 
 @end

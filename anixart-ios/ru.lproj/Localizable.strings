@@ -68,7 +68,7 @@
 "app.pages.releases.actual" = "Актуальное";
 "app.pages.releases.ongoing" = "Онгоинги";
 "app.pages.releases.upcoming" = "Анонсы";
-"app.pages.releases.finished" = "Вышедшие";
+"app.pages.releases.finished" = "Завершенные";
 "app.pages.releases.movies" = "Фильмы";
 "app.pages.releases.ova" = "OVA";
 

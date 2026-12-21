@@ -18,14 +18,7 @@
 
 -(instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuse_identifier;
 
--(void)setImageUrl:(NSURL*)image_url;
--(void)setTitle:(NSString*)title;
--(void)setDescription:(NSString*)description;
--(void)setAccesibilityView:(UIView*)accesibility_view;
--(void)setRating:(double)rating;
--(void)setEpCount:(NSUInteger)ep_count totalEpCount:(NSUInteger)total_ep_count;
-
+-(void)configure:(anixart::Release::Ptr)release menu:(UIMenu*)menu;
+-(void)showEpisode:(NSString*)episode time:(NSString*)time;
 @end
-
-
-#endif /* ReleaseTableViewCell_h */
+#endif

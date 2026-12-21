@@ -15,7 +15,7 @@
 @property(nonatomic, retain) UIViewController* inline_view_controller;
 @property(nonatomic, retain) NSString* initial_search_bar_text;
 
-@property(nonatomic, strong) UIBarButtonItem* orig_right_bar_button;
+@property(nonatomic, copy) NSArray<UIBarButtonItem*>* savedActions;
 @property(nonatomic, strong) UIBarButtonItem* orig_left_bar_button;
 @property(nonatomic) BOOL searching;
 
@@ -59,7 +59,7 @@
     }]];
     
     [self addChildViewController:_content_view_controller];
-    self.navigationItem.titleView = _search_bar;
+    if (!_compactHeader) self.navigationItem.titleView = _search_bar;
     [self.view addSubview:_content_view_controller.view];
     
     _content_view_controller.view.translatesAutoresizingMaskIntoConstraints = NO;
@@ -78,18 +78,24 @@
     
 }
 
+-(void)beginSearching {
+    [self loadViewIfNeeded];
+    self.navigationItem.titleView = _search_bar;
+    [_search_bar becomeFirstResponder];
+}
 -(void)setBarButtonsHidden:(BOOL)hidden {
     if (_searching == !hidden) return;
     _searching = !hidden;
     if (hidden) {
         self.navigationItem.leftBarButtonItem = _orig_left_bar_button;
-        self.navigationItem.rightBarButtonItem = _orig_right_bar_button;
+        self.navigationItem.rightBarButtonItems = _savedActions;
+        if (_compactHeader) self.navigationItem.titleView = nil;
         return;
     }
     _orig_left_bar_button = self.navigationItem.leftBarButtonItem;
-    _orig_right_bar_button = self.navigationItem.rightBarButtonItem;
+    _savedActions = self.navigationItem.rightBarButtonItems;
     [self.navigationItem setLeftBarButtonItem:_back_bar_button animated:YES];
-    [self.navigationItem setRightBarButtonItem:_right_bar_button animated:YES];
+    [self.navigationItem setRightBarButtonItems:_right_bar_button ? @[_right_bar_button] : @[] animated:YES];
 }
 
 -(void)showInlineSearchViewController:(UIViewController*)view_controller {

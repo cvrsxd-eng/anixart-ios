@@ -35,5 +35,7 @@
 -(instancetype)initWithContentViewController:(UIViewController*)content_view_controller;
 
 -(void)setSearchText:(NSString*)text;
+@property(nonatomic) BOOL compactHeader;
+-(void)beginSearching;
 -(void)endSearching;
 @end

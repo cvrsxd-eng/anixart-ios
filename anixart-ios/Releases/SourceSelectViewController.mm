@@ -22,7 +22,7 @@
 -(void)setName:(NSString*)name;
 @end
 
-@interface SourceSelectViewController () {
+@interface SourceSelectViewController () <LoadableViewDelegate> {
     anixart::ReleaseID _release_id;
     anixart::EpisodeTypeID _type_id;
     std::vector<anixart::EpisodeSource::Ptr> _sources;
@@ -97,11 +97,14 @@
     self.navigationItem.title = NSLocalizedString(@"app.source_select.nav_item.title", "");
     
     _loadable_view = [LoadableView new];
+    _loadable_view.delegate = self;
     
     [self.view addSubview:_loadable_view];
     
     _loadable_view.translatesAutoresizingMaskIntoConstraints = NO;
     [NSLayoutConstraint activateConstraints:@[
+        [_loadable_view.widthAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.widthAnchor],
+        [_loadable_view.heightAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.heightAnchor],
         [_loadable_view.centerYAnchor constraintEqualToAnchor:self.view.layoutMarginsGuide.centerYAnchor],
         [_loadable_view.centerXAnchor constraintEqualToAnchor:self.view.layoutMarginsGuide.centerXAnchor]
     ]];
@@ -155,6 +158,8 @@
     _type_name_label.textColor = [AppColorProvider textColor];
 }
 
+-(void)didReloadForLoadableView:(LoadableView*)view { [self loadSources]; }
+
 -(void)loadSources {
     [_loadable_view startLoading];
     
@@ -164,7 +169,16 @@
     } completion:^(BOOL errored) {
         [self->_loadable_view endLoadingWithErrored:errored];
         if (!errored) {
+            self->_loadable_view.hidden = YES;
             [self setup];
+            [self setupLayout];
+            if (self->_sources.empty()) {
+                UILabel *empty = [UILabel new];
+                empty.textAlignment = NSTextAlignmentCenter;
+                empty.textColor = UIColor.secondaryLabelColor;
+                empty.text = @"Нет доступных источников";
+                self->_table_view.backgroundView = empty;
+            }
         }
     }];
 }
@@ -191,7 +205,9 @@
     NSInteger index = [index_path item];
     anixart::EpisodeSource::Ptr& source = _sources[index];
     
-    [self.navigationController pushViewController:[[EpisodeSelectViewController alloc] initWithReleaseID:_release_id typeID:_type_id typeName:_type_name sourceID:source->id sourceName:TO_NSSTRING(source->name)] animated:NO];
+    EpisodeSelectViewController *selector = [[EpisodeSelectViewController alloc] initWithReleaseID:_release_id typeID:_type_id typeName:_type_name sourceID:source->id sourceName:TO_NSSTRING(source->name)];
+    selector.releaseTitle = self.releaseTitle;
+    [self.navigationController pushViewController:selector animated:YES];
 }
 
 @end

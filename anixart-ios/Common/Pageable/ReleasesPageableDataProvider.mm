@@ -22,6 +22,22 @@
 @end
 
 @implementation ReleasesPageableDataProvider
+-(NSAttributedString*)emptyMessage {
+    NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
+    style.alignment = NSTextAlignmentCenter;
+    style.lineSpacing = 4;
+    NSString *title = _emptyHint.length ? @"Ой, а тут ничего нет!" : NSLocalizedString(@"app.common.load_empty", @"");
+    NSMutableAttributedString *message = [[NSMutableAttributedString alloc] initWithString:title attributes:@{
+        NSFontAttributeName:[UIFont systemFontOfSize:17 weight:UIFontWeightSemibold],
+        NSForegroundColorAttributeName:UIColor.labelColor, NSParagraphStyleAttributeName:style
+    }];
+    if (_emptyHint.length) [message appendAttributedString:[[NSAttributedString alloc] initWithString:[@"\n" stringByAppendingString:_emptyHint] attributes:@{
+        NSFontAttributeName:[UIFont systemFontOfSize:16], NSForegroundColorAttributeName:UIColor.secondaryLabelColor,
+        NSParagraphStyleAttributeName:style
+    }]];
+    return message;
+}
+
 
 +(NSString*)getSeasonNameFor:(anixart::Release::Season)season {
     switch (season) {
@@ -181,6 +197,7 @@
         }
         if (append) self->_releases.insert(self->_releases.end(), items.begin(), items.end());
         else self->_releases = std::move(items);
+        if (self.countChanged) self.countChanged((NSInteger)pages->get_total_count());
         [self callDelegateDidLoadPageAtIndex:pages->get_current_page()];
     }];
 }
@@ -211,6 +228,13 @@
 }
 
 -(UIContextMenuConfiguration *)getContextMenuConfigurationForItemAtIndex:(NSInteger)index {
+    UIMenu *menu = [self menuAtIndex:index];
+    if (!menu) return nil;
+    return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil actionProvider:^(NSArray *suggestions) {
+        return menu;
+    }];
+}
+-(UIMenu*)menuAtIndex:(NSInteger)index {
     if (index >= _releases.size()) {
         return nil;
     }
@@ -247,13 +271,7 @@
         }],
     ]];
     
-    return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil actionProvider:^(NSArray* suggested_actions) {
-        return [UIMenu menuWithChildren:@[
-            bookmark_action,
-            list_menu,
-            copy_menu
-        ]];
-    }];
+    return [UIMenu menuWithChildren:@[bookmark_action, list_menu, copy_menu]];
 }
 
 -(void)onAddListContextMenu:(anixart::Profile::ListStatus)list_status withRelease:(anixart::Release::Ptr)release {

@@ -12,6 +12,9 @@
 #import "PageableDataProvider.h"
 
 @interface ReleasesPageableDataProvider : PageableDataProvider
+@property(nonatomic, copy) NSString *emptyHint;
+-(NSAttributedString*)emptyMessage;
+@property(nonatomic, copy) void (^countChanged)(NSInteger total);
 
 +(NSString*)getSeasonNameFor:(anixart::Release::Season)category;
 +(NSString*)getCategoryNameFor:(anixart::Release::Category)category;
@@ -38,6 +41,7 @@
 -(void)loadCurrentPageIfNeeded;
 -(void)loadNextPage;
 
+-(UIMenu*)menuAtIndex:(NSInteger)index;
 -(UIContextMenuConfiguration*)getContextMenuConfigurationForItemAtIndex:(NSInteger)index;
 
 @end

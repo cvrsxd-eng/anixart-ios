@@ -127,7 +127,12 @@
 
 -(void)setupLayout {
     self.view.backgroundColor = [AppColorProvider backgroundColor];
-    _empty_label.textColor = [AppColorProvider textColor];
+    _table_view.separatorStyle = UITableViewCellSeparatorStyleNone;
+    _table_view.backgroundColor = [AppColorProvider backgroundColor];
+    _empty_label.numberOfLines = 0;
+    _empty_label.textAlignment = NSTextAlignmentCenter;
+    _empty_label.textColor = [AppColorProvider textSecondaryColor];
+    [_empty_label.widthAnchor constraintLessThanOrEqualToAnchor:self.view.widthAnchor multiplier:.83].active = YES;
 }
 
 -(void)setPages:(anixart::Pageable<anixart::Release>::UPtr)pages {
@@ -174,7 +179,7 @@
     return [_data_provider getItemsCount];
 }
 -(CGFloat)tableView:(UITableView*)table_view heightForRowAtIndexPath:(NSIndexPath*)index_path {
-    return 175;
+    return MAX(175, MIN(108, floor(table_view.bounds.size.width * .27)) * 1.5 + 30);
 }
 -(UITableViewCell*)tableView:(UITableView*)table_view cellForRowAtIndexPath:(NSIndexPath*)index_path {
     NSInteger index = [index_path item];
@@ -186,14 +191,7 @@
 -(UITableViewCell*)tableView:(UITableView*)table_view cellForRowAtIndexPath:(NSIndexPath*)index_path withRelease:(anixart::Release::Ptr)release {
     ReleaseTableViewCell* cell = [table_view dequeueReusableCellWithIdentifier:[ReleaseTableViewCell getIdentifier] forIndexPath:index_path];
     
-    NSURL* image_url = [NSURL URLWithString:TO_NSSTRING(release->image_url)];
-    
-    [cell setTitle:TO_NSSTRING(release->title_ru)];
-    [cell setDescription:TO_NSSTRING(release->description)];
-    [cell setEpCount:release->episodes_released totalEpCount:release->episodes_total];
-    [cell setRating:release->grade];
-    [cell setImageUrl:image_url];
-    
+    if (release) [cell configure:release menu:[_data_provider menuAtIndex:index_path.row]];
     return cell;
 }
 
@@ -232,10 +230,12 @@ prefetchRowsAtIndexPaths:(NSArray<NSIndexPath*>*)index_paths {
 }
 
 -(void)didUpdateDataForPageableDataProvider:(PageableDataProvider*)pageable_data_provider {
+    _empty_label.hidden = YES;
     [self reloadData];
 }
 
 -(void)pageableDataProvider:(PageableDataProvider*)pageable_data_provider didLoadPageAtIndex:(NSInteger)page_index {
+    if (![_data_provider getItemsCount]) _empty_label.attributedText = [_data_provider emptyMessage];
     [_loadable_view endLoading];
     _table_view.refreshControl = _refresh_control;
     

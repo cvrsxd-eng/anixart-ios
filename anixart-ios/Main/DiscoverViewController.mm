@@ -23,6 +23,94 @@
 #import "NamedSectionView.h"
 #import "ReleasesPopularPageViewController.h"
 
+@interface WeeklyScheduleController : UITableViewController
+@property(nonatomic, strong) NSArray<NSString*> *keys;
+@property(nonatomic, strong) NSDictionary *schedule;
+@property(nonatomic, strong) UISegmentedControl *days;
+@property(nonatomic, strong) NSURLSessionDataTask *task;
+@end
+
+@implementation WeeklyScheduleController
+-(void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = NSLocalizedString(@"app.discover.schedule", @"");
+    _keys = @[@"monday",@"tuesday",@"wednesday",@"thursday",@"friday",@"saturday",@"sunday"];
+    _days = [[UISegmentedControl alloc] initWithItems:@[@"Пн",@"Вт",@"Ср",@"Чт",@"Пт",@"Сб",@"Вс"]];
+    _days.selectedSegmentIndex = ([NSCalendar.currentCalendar component:NSCalendarUnitWeekday fromDate:NSDate.date] + 5) % 7;
+    _days.selectedSegmentTintColor = [AppColorProvider selectionSurface];
+    [_days addTarget:self action:@selector(showDay) forControlEvents:UIControlEventValueChanged];
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0,0,self.view.bounds.size.width,60)];
+    _days.frame = CGRectInset(header.bounds,12,10);
+    _days.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [header addSubview:_days];
+    self.tableView.tableHeaderView = header;
+    self.tableView.rowHeight = 78;
+    self.tableView.backgroundColor = [AppColorProvider backgroundColor];
+    self.refreshControl = [UIRefreshControl new];
+    [self.refreshControl addTarget:self action:@selector(fetchSchedule) forControlEvents:UIControlEventValueChanged];
+    [self fetchSchedule];
+}
+-(NSArray*)entries {
+    if (!_days || _days.selectedSegmentIndex < 0 || _days.selectedSegmentIndex >= _keys.count) return @[];
+    id items = _schedule[_keys[_days.selectedSegmentIndex]];
+    if (![items isKindOfClass:NSArray.class]) return @[];
+    return [items filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(id item, NSDictionary *bindings) {
+        return [item isKindOfClass:NSDictionary.class] && [item[@"id"] isKindOfClass:NSNumber.class];
+    }]];
+}
+-(void)showDay {
+    UILabel *label = [UILabel new];
+    label.textAlignment = NSTextAlignmentCenter;
+    label.textColor = [AppColorProvider textSecondaryColor];
+    label.text = _schedule ? @"На этот день серий нет" : @"Не удалось загрузить. Потяни вниз для повтора";
+    label.numberOfLines = 0;
+    self.tableView.backgroundView = self.entries.count ? nil : label;
+    [self.tableView reloadData];
+}
+-(void)fetchSchedule {
+    if (_task) return;
+    UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+    [spinner startAnimating];
+    self.tableView.backgroundView = spinner;
+    __weak WeeklyScheduleController *weakSelf = self;
+    NSURL *url = [NSURL URLWithString:@"https://api-s.anixsekai.com/schedule"];
+    _task = [NSURLSession.sharedSession dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        id json = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            WeeklyScheduleController *owner = weakSelf;
+            if (!owner) return;
+            owner.task = nil;
+            [owner.refreshControl endRefreshing];
+            if ([json isKindOfClass:NSDictionary.class] && [json[@"monday"] isKindOfClass:NSArray.class])
+                owner.schedule = json;
+            [owner showDay];
+        });
+    }];
+    [_task resume];
+}
+-(NSInteger)tableView:(UITableView*)table numberOfRowsInSection:(NSInteger)section { return self.entries.count; }
+-(UITableViewCell*)tableView:(UITableView*)table cellForRowAtIndexPath:(NSIndexPath*)index {
+    UITableViewCell *cell = [table dequeueReusableCellWithIdentifier:@"day"];
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"day"];
+    NSDictionary *entry = self.entries[index.row];
+    cell.backgroundColor = [AppColorProvider backgroundColor];
+    cell.textLabel.numberOfLines = 2;
+    cell.textLabel.text = [entry[@"title_ru"] isKindOfClass:NSString.class] ? entry[@"title_ru"] : @"—";
+    id released = entry[@"episodes_released"];
+    cell.detailTextLabel.text = [released isKindOfClass:NSNumber.class] ? [NSString stringWithFormat:@"Вышло серий  %@", released] : nil;
+    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    return cell;
+}
+-(void)tableView:(UITableView*)table didSelectRowAtIndexPath:(NSIndexPath*)index {
+    [table deselectRowAtIndexPath:index animated:YES];
+    NSNumber *number = self.entries[index.row][@"id"];
+    if (![number isKindOfClass:NSNumber.class]) return;
+    auto rid = static_cast<anixart::ReleaseID>([number longLongValue]);
+    [self.navigationController pushViewController:[[ReleaseViewController alloc] initWithReleaseID:rid] animated:YES];
+}
+-(void)dealloc { [_task cancel]; }
+@end
+
 @class DiscoverInterestingView;
 @class DiscoverOptionsView;
 
@@ -31,6 +119,7 @@
 @end
 
 @protocol DiscoverOptionsViewDelegate
+-(void)didFilterPressedForDiscoverOptionsView:(DiscoverOptionsView*)view;
 -(void)didPopularPressedForDiscoverOptionsView:(DiscoverOptionsView*)discover_options_view;
 -(void)didSchedulePressedForDiscoverOptionsView:(DiscoverOptionsView*)discover_options_view;
 -(void)didCollectionsPressedForDiscoverOptionsView:(DiscoverOptionsView*)discover_options_view;
@@ -288,39 +377,29 @@
 }
 
 -(void)setup {
-    self.layer.cornerRadius = 8;
-    self.clipsToBounds = YES;
-    
     _image_view = [UIImageView new];
-    
+    _image_view.contentMode = UIViewContentModeCenter;
+    _image_view.layer.cornerRadius = 15;
+    _image_view.clipsToBounds = YES;
     _name_label = [UILabel new];
-    
-    [self addSubview:_image_view];
-    [self addSubview:_name_label];
-    
-    _image_view.translatesAutoresizingMaskIntoConstraints = NO;
-    _name_label.translatesAutoresizingMaskIntoConstraints = NO;
-    [NSLayoutConstraint activateConstraints:@[
-        [_image_view.topAnchor constraintGreaterThanOrEqualToAnchor:self.layoutMarginsGuide.topAnchor],
-        [_image_view.leadingAnchor constraintEqualToAnchor:self.layoutMarginsGuide.leadingAnchor],
-        [_image_view.heightAnchor constraintEqualToAnchor:self.layoutMarginsGuide.heightAnchor multiplier:0.8],
-        [_image_view.widthAnchor constraintEqualToAnchor:self.layoutMarginsGuide.heightAnchor multiplier:0.8],
-        [_image_view.centerYAnchor constraintEqualToAnchor:self.layoutMarginsGuide.centerYAnchor],
-        [_image_view.bottomAnchor constraintLessThanOrEqualToAnchor:self.layoutMarginsGuide.bottomAnchor],
-        
-        [_name_label.topAnchor constraintEqualToAnchor:self.layoutMarginsGuide.topAnchor],
-        [_name_label.leadingAnchor constraintEqualToAnchor:_image_view.trailingAnchor constant:5],
-        [_name_label.trailingAnchor constraintLessThanOrEqualToAnchor:self.layoutMarginsGuide.trailingAnchor],
-        [_name_label.bottomAnchor constraintEqualToAnchor:self.layoutMarginsGuide.bottomAnchor]
-    ]];
+    _name_label.textAlignment = NSTextAlignmentCenter;
+    _name_label.adjustsFontSizeToFitWidth = YES;
+    _name_label.minimumScaleFactor = .72;
+    _name_label.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
+    [self.contentView addSubview:_image_view];
+    [self.contentView addSubview:_name_label];
 }
-
+-(void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat width = self.contentView.bounds.size.width;
+    _image_view.frame = CGRectMake((width-48)/2, 1, 48, 48);
+    _name_label.frame = CGRectMake(0,55,width,18);
+}
 -(void)setupLayout {
-    self.backgroundColor = [AppColorProvider controlSurface];
-    _image_view.tintColor = [AppColorProvider textColor];
+    _image_view.backgroundColor = [AppColorProvider foregroundColor1];
+    _image_view.tintColor = [AppColorProvider primaryColor];
     _name_label.textColor = [AppColorProvider textColor];
 }
-
 -(void)setName:(NSString *)name {
     _name_label.text = name;
     [_name_label sizeToFit];
@@ -346,8 +425,9 @@
 -(void)setup {
     UICollectionViewFlowLayout* layout = [UICollectionViewFlowLayout new];
     layout.scrollDirection = UICollectionViewScrollDirectionVertical;
-    layout.sectionInset = UIEdgeInsetsMake(10, 12, 5, 12);
-    layout.minimumLineSpacing = 18;
+    layout.sectionInset = UIEdgeInsetsZero;
+    layout.minimumInteritemSpacing = 0;
+    layout.minimumLineSpacing = 0;
     _options_collection_view = [[UICollectionView alloc] initWithFrame:CGRectZero collectionViewLayout:layout];;
     [_options_collection_view registerClass:DiscoverOptionsCollectionViewCell.class forCellWithReuseIdentifier:[DiscoverOptionsCollectionViewCell getIdentifier]];;
     _options_collection_view.dataSource = self;
@@ -356,7 +436,7 @@
     [self addSubview:_options_collection_view];
     
     _options_collection_view.translatesAutoresizingMaskIntoConstraints = NO;
-    _height_constraint = [_options_collection_view.heightAnchor constraintEqualToConstant:120];
+    _height_constraint = [_options_collection_view.heightAnchor constraintEqualToConstant:76];
     [NSLayoutConstraint activateConstraints:@[
         [_options_collection_view.topAnchor constraintEqualToAnchor:self.layoutMarginsGuide.topAnchor],
         [_options_collection_view.leadingAnchor constraintEqualToAnchor:self.layoutMarginsGuide.leadingAnchor],
@@ -372,15 +452,15 @@
 
 -(void)layoutSubviews {
     [super layoutSubviews];
-    _height_constraint.constant = _options_collection_view.contentSize.height;
+    _options_collection_view.scrollEnabled = NO;
 }
 
 -(NSInteger)collectionView:(UICollectionView *)collection_view numberOfItemsInSection:(NSInteger)section {
-    return 4;
+    return 5;
 }
 
 -(CGSize)collectionView:(UICollectionView *)collection_view layout:(UICollectionViewLayout *)collection_view_layout sizeForItemAtIndexPath:(NSIndexPath *)index_path {
-    return CGSizeMake(collection_view.frame.size.width / 2 - 30, 50);
+    return CGSizeMake(MAX(1,floor(collection_view.bounds.size.width / 5)), 76);
 }
 
 -(UICollectionViewCell*)collectionView:(UICollectionView *)collection_view cellForItemAtIndexPath:(NSIndexPath *)index_path {
@@ -401,6 +481,10 @@
             [cell setImage:[UIImage systemImageNamed:@"rectangle.stack"]];
             break;
         case 3:
+            [cell setName:@"Фильтр"];
+            [cell setImage:[UIImage systemImageNamed:@"slider.horizontal.3"]];
+            break;
+        case 4:
             [cell setName:NSLocalizedString(@"app.discover.random", "")];
             [cell setImage:[UIImage systemImageNamed:@"shuffle"]];
             break;
@@ -426,6 +510,9 @@
             [self onCollectionsCellSelected];
             break;
         case 3:
+            [_delegate didFilterPressedForDiscoverOptionsView:self];
+            break;
+        case 4:
             [self onRandomCellSelected];
             break;
     }
@@ -471,7 +558,7 @@
     _content_stack_view.axis = UILayoutConstraintAxisVertical;
     _content_stack_view.distribution = UIStackViewDistributionEqualSpacing;
     _content_stack_view.alignment = UIStackViewAlignmentCenter;
-    _content_stack_view.spacing = 7;
+    _content_stack_view.spacing = 14;
     
     _interesting_view = [DiscoverInterestingView new];
     _interesting_view.delegate = self;
@@ -520,11 +607,12 @@
     [_scroll_view addSubview:_content_stack_view];
     [_content_stack_view addArrangedSubview:_interesting_view];
     [_content_stack_view addArrangedSubview:_options_view];
-    [_content_stack_view addArrangedSubview:_recomended_section_view];
-    [_content_stack_view addArrangedSubview:_discussing_section_view];
     [_content_stack_view addArrangedSubview:_watching_section_view];
+    [_content_stack_view addArrangedSubview:_discussing_section_view];
+    [_content_stack_view addArrangedSubview:_recomended_section_view];
     [_content_stack_view addArrangedSubview:_collections_section_view];
     [_content_stack_view addArrangedSubview:_comments_section_view];
+    for (UIViewController *child in self.childViewControllers) [child didMoveToParentViewController:self];
     
     _scroll_view.translatesAutoresizingMaskIntoConstraints = NO;
     _content_stack_view.translatesAutoresizingMaskIntoConstraints = NO;
@@ -593,8 +681,11 @@
 -(void)didPopularPressedForDiscoverOptionsView:(DiscoverOptionsView *)discover_options_view {
     [self.navigationController pushViewController:[ReleasesPopularPageViewController new] animated:YES];
 }
+-(void)didFilterPressedForDiscoverOptionsView:(DiscoverOptionsView*)view {
+    [self onFilterBarButtonPressed:nil];
+}
 -(void)didSchedulePressedForDiscoverOptionsView:(DiscoverOptionsView *)discover_options_view {
-    // TODO
+    [self.navigationController pushViewController:[WeeklyScheduleController new] animated:YES];
 }
 -(void)didCollectionsPressedForDiscoverOptionsView:(DiscoverOptionsView *)discover_options_view {
     [self.navigationController pushViewController:[[CollectionsCollectionViewController alloc] initWithPages:_api_proxy.api->collections().all_collections(anixart::Collection::Sort::YearPopular, 1, 0) axis:UICollectionViewScrollDirectionVertical] animated:YES];
