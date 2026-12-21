@@ -1,0 +1,26 @@
+name: Ошибка в приложении
+description: Сообщить о сбое плеера, интерфейса или загрузки данных
+body:
+  - type: markdown
+    attributes:
+      value: Отчёт будет публичным. Удалите токены, пароли, прямые ссылки на видео и личные данные со скриншотов.
+  - type: input
+    id: device
+    attributes:
+      label: Устройство, версия системы и бета
+      placeholder: iPhone 15, iOS 18.5, бета 1.1
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Как воспроизвести ошибку
+      description: Для плеера укажите релиз, серию, озвучку и источник. Для сетевых проблем укажите тип сети и был ли включён VPN.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Что произошло и какого результата вы ожидали
+    validations:
+      required: true
