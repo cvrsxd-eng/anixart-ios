@@ -81,8 +81,8 @@
 "app.release_search.ep_count.text" = "Кол-во эп";
 
 "app.discover.recomended" = "Рекомендовано";
-"app.discover.discussing" = "Обсуждаемое";
-"app.discover.watching" = "Смотрят";
+"app.discover.discussing" = "Обсуждаемое сегодня";
+"app.discover.watching" = "Смотрят сейчас";
 "app.discover.week_collections" = "Коллекции недели";
 "app.discover.week_comments" = "Комментарии недели";
 
@@ -151,7 +151,7 @@
 "app.release.bookmark.add" = "Добавить в закладки";
 "app.release.bookmark.remove" = "Убрать из закладок";
 
-"app.release.search.placeholder" = "Найти релиз...";
+"app.release.search.placeholder" = "Поиск аниме";
 
 /* COLLECTION */
 "app.collection.created.start" = "Создано";
@@ -360,7 +360,7 @@
 "app.loadable.error.text" = "Что-то пошло не так :O";
 "app.loadable.reload.title" = "Повторить";
 "app.common.named_section.show_all" = "Показать все";
-"app.common.load_empty" = "Ничего не найдено :C";
+"app.common.load_empty" = "Ничего не найдено";
 
 "anixart.feed" = "Лента";
 "anixart.search" = "Поиск";

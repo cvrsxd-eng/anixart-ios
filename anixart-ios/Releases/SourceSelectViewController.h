@@ -6,9 +6,9 @@
 //
 
 #import <UIKit/UIKit.h>
-#import "LibanixartApi.h"
+#import "PlaybackChoices.h"
 
-@interface SourceSelectViewController : UIViewController <UITableViewDelegate, UITableViewDataSource>
+@interface SourceSelectViewController : AXChoiceList
 
 @property(nonatomic, copy) NSString *releaseTitle;
 -(instancetype)initWithReleaseID:(anixart::ReleaseID)release_id typeID:(anixart::EpisodeTypeID)type_id typeName:(NSString*)type_name;

@@ -31,3 +31,10 @@
 
 -(void)tryLoadImageWithURL:(NSURL*)url;
 @end
+
+// Shares one image request between the foreground and the blurred backdrop.
+@interface AXArtworkHeader : UIView
+@property(nonatomic, readonly) LoadableImageView *artwork;
+@property(nonatomic, getter=isOnline) BOOL online;
+-(instancetype)initForProfile:(BOOL)profile;
+@end

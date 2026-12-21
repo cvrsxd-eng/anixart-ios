@@ -15,5 +15,6 @@
 
 @interface ReleasesSearchHistoryTableViewController: UIViewController <UITableViewDelegate, UITableViewDataSource>
 @property(nonatomic, weak) id<ReleasesSearchHistoryTableViewControllerDelegate> delegate;
+-(void)filterHistory:(NSString*)query;
 
 @end

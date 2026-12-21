@@ -58,15 +58,15 @@ static const CGFloat RATING_BADGE_HEIGHT = 35;
     _image_view.contentMode = UIViewContentModeScaleAspectFill;
     _title_label = [UILabel new];
     _title_label.numberOfLines = 2;
-    _title_label.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+    _title_label.font = [UIFont systemFontOfSize:16.5 weight:UIFontWeightSemibold];
     _title_label.textColor = [AppColorProvider textColor];
     _ep_count_label = [UILabel new];
     _ep_count_label.font = [UIFont systemFontOfSize:14.5];
     _ep_count_label.textColor = [AppColorProvider textSecondaryColor];
     _description_label = [UILabel new];
     _description_label.numberOfLines = 4;
-    _description_label.font = [UIFont systemFontOfSize:14];
-    _description_label.textColor = UIColor.secondaryLabelColor;
+    _description_label.font = [UIFont systemFontOfSize:13.5];
+    _description_label.textColor = [AppColorProvider textSecondaryColor];
     _badge = [UILabel new];
     _badge.textColor = UIColor.whiteColor;
     _badge.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
@@ -94,10 +94,10 @@ static const CGFloat RATING_BADGE_HEIGHT = 35;
 -(void)layoutSubviews {
     [super layoutSubviews];
     CGFloat width = self.contentView.bounds.size.width;
-    CGFloat poster = MIN(108, floor(width * .27)), x = 16 + poster + 21;
+    CGFloat poster = MIN(104, floor(width * .27)), x = 16 + poster + (width < 360 ? 16 : 24);
     CGFloat space = MAX(1, width - x - 16);
     _image_view.frame = CGRectMake(16, 15, poster, poster * 1.5);
-    _badge.frame = CGRectMake(21, CGRectGetMaxY(_image_view.frame) - 15, MAX(1,poster-10), 20);
+    _badge.frame = CGRectMake(22, CGRectGetMaxY(_image_view.frame) - 14, MAX(1,poster-12), 20);
     _more.frame = CGRectMake(width - 44, 3, 44, 44);
     CGFloat titleWidth = MAX(1,space-24);
     CGFloat h = ceil([_title_label sizeThatFits:CGSizeMake(titleWidth, 45)].height);
@@ -129,18 +129,37 @@ static const CGFloat RATING_BADGE_HEIGHT = 35;
     _ep_count_label.text = release->grade > 0 ? [episodes stringByAppendingFormat:@"  •  %.1f ★",release->grade] : episodes;
     _dateLabel.text = !release->release_date.empty() ? TO_NSSTRING(release->release_date) : TO_NSSTRING(release->year);
     _dateLabel.hidden = !upcoming || !_dateLabel.text.length;
-    _description_label.text = !release->description.empty() ? TO_NSSTRING(release->description) : (upcoming ? @"" : @"Описание не указано");
+    NSString *body = !release->description.empty() ? TO_NSSTRING(release->description) : (upcoming ? @"" : @"Описание не указано");
+    NSMutableParagraphStyle *paragraph = [NSMutableParagraphStyle new];
+    paragraph.lineSpacing = 3;
+    paragraph.lineBreakMode = NSLineBreakByTruncatingTail;
+    _description_label.attributedText = [[NSAttributedString alloc] initWithString:body ?: @"" attributes:@{NSParagraphStyleAttributeName:paragraph,NSFontAttributeName:_description_label.font,NSForegroundColorAttributeName:[AppColorProvider textSecondaryColor]}];
     auto status = release->profile_list_status;
     _badge.hidden = status == anixart::Profile::ListStatus::NotWatching;
     if (!_badge.hidden) {
         _badge.text = [ProfileListsView getListStatusName:status].lowercaseString;
+        _badge.textColor = status == anixart::Profile::ListStatus::HoldOn ? UIColor.blackColor : UIColor.whiteColor;
         _badge.backgroundColor = [[ProfileListsView getColorForListStatus:status] colorWithAlphaComponent:.92];
     }
     [self setNeedsLayout];
 }
 -(void)showEpisode:(NSString*)episode time:(NSString*)time {
     _dateLabel.hidden = YES;
-    _description_label.text = [NSString stringWithFormat:@"✓  %@\n\n◷  %@",episode ?: @"—",time ?: @"—"];
+    NSMutableAttributedString *detail = [NSMutableAttributedString new];
+    NSArray *lines = @[episode.length ? episode : @"Серия не указана",time.length ? time : @"Время неизвестно"];
+    for (NSInteger i=0;i<2;++i) {
+        NSTextAttachment *icon = [NSTextAttachment new];
+        UIImage *symbol = [UIImage systemImageNamed:i ? @"clock" : @"checkmark.circle"];
+        icon.image = [symbol imageWithTintColor:i ? UIColor.systemTealColor : UIColor.systemPinkColor renderingMode:UIImageRenderingModeAlwaysOriginal];
+        icon.bounds = CGRectMake(0,-3,15,15);
+        [detail appendAttributedString:[NSAttributedString attributedStringWithAttachment:icon]];
+        [detail appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@"  %@%@",lines[i],i ? @"" : @"\n"]]];
+    }
+    NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
+    style.paragraphSpacing = 9;
+    style.lineBreakMode = NSLineBreakByTruncatingTail;
+    [detail addAttributes:@{NSParagraphStyleAttributeName:style,NSFontAttributeName:[UIFont systemFontOfSize:14],NSForegroundColorAttributeName:[AppColorProvider textSecondaryColor]} range:NSMakeRange(0,detail.length)];
+    _description_label.attributedText = detail;
     [self setNeedsLayout];
 }
 @end

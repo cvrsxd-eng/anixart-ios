@@ -1,3 +1,4 @@
+#import "PlaybackChoices.h"
 #import "PlayerViewController.h"
 #import "PlaybackRules.hpp"
 #import "AppDataController.h"
@@ -96,7 +97,7 @@ static NSString *QualityName(NSString *label) {
 @end
 
 @interface AXEpisodePicker : UITableViewController <UISearchResultsUpdating>
-@property(nonatomic, copy) NSArray<NSString*> *names;
+@property(nonatomic, copy) NSArray<NSDictionary*> *entries;
 @property(nonatomic, strong) NSMutableArray<NSNumber*> *indices;
 @property(nonatomic) NSInteger selected;
 @property(nonatomic, copy) void (^choose)(NSInteger);
@@ -104,6 +105,9 @@ static NSString *QualityName(NSString *label) {
 @implementation AXEpisodePicker
 -(void)viewDidLoad {
     [super viewDidLoad];
+    self.tableView.backgroundColor = [AppColorProvider backgroundColor];
+    self.tableView.rowHeight = 60;
+    self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(cancel)];
     UISearchController *search = [[UISearchController alloc] initWithSearchResultsController:nil];
     search.obscuresBackgroundDuringPresentation = NO;
@@ -123,17 +127,15 @@ static NSString *QualityName(NSString *label) {
 -(void)updateSearchResultsForSearchController:(UISearchController*)search {
     self.indices = [NSMutableArray array];
     NSString *query = search.searchBar.text;
-    for (NSUInteger i=0;i<self.names.count;++i)
-        if (!query.length || [self.names[i] localizedCaseInsensitiveContainsString:query]) [self.indices addObject:@(i)];
+    for (NSUInteger i=0;i<self.entries.count;++i)
+        if (!query.length || [self.entries[i][@"name"] localizedCaseInsensitiveContainsString:query]) [self.indices addObject:@(i)];
     [self.tableView reloadData];
 }
 -(NSInteger)tableView:(UITableView*)table numberOfRowsInSection:(NSInteger)section { return self.indices.count; }
 -(UITableViewCell*)tableView:(UITableView*)table cellForRowAtIndexPath:(NSIndexPath*)index {
-    UITableViewCell *cell = [table dequeueReusableCellWithIdentifier:@"episode"];
-    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"episode"];
+    AXChoiceCell *cell = [AXChoiceCell cellForTable:table];
     NSInteger row = self.indices[index.row].integerValue;
-    cell.textLabel.text = self.names[row];
-    cell.accessoryType = self.selected == row ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+    [cell configure:self.entries[row] active:self.selected == row];
     return cell;
 }
 -(void)tableView:(UITableView*)table didSelectRowAtIndexPath:(NSIndexPath*)index {
@@ -149,7 +151,9 @@ static NSString *QualityName(NSString *label) {
     anixart::EpisodeSourceID _sourceID;
     std::vector<anixart::Episode::Ptr> _episodes;
     NSInteger _index;
-    NSUInteger _generation, _seekGeneration;
+    NSUInteger _generation, _seekGeneration, _sourceRequest;
+    double _sleepDeadline;
+    BOOL _sleepAfterEpisode;
     BOOL _closing, _ready, _wantsPlay, _scrubbing, _seeking, _ended, _locked, _holding, _reported;
     BOOL _oldIdle, _interrupted, _failed;
     double _resumeAt, _lastSave, _hideAt, _started, _noticeUntil, _speed, _lastTick, _played;
@@ -162,17 +166,29 @@ static NSString *QualityName(NSString *label) {
     NSTimer *_timer;
     UIView *_chrome;
     CAGradientLayer *_shade;
-    UILabel *_heading, *_subtitle, *_elapsed, *_duration, *_notice, *_status;
+    UILabel *_heading, *_subtitle, *_elapsed, *_duration, *_notice, *_status, *_separator, *_seekHint;
+    UIView *_seekCircle;
+    UIImageView *_seekArrows;
+    UILabel *_previewTime;
+    double _seekHintUntil;
+    int _seekSum;
     UIButton *_close, *_prev, *_next, *_play, *_rate, *_qualityButton, *_list, *_fit, *_lock, *_skip, *_retry, *_pipButton, *_more;
     UISlider *_slider;
-    UIActivityIndicatorView *_spinner;
+    UIProgressView *_buffer;
+    double _panStart, _panTarget;
+    BOOL _panActive;
     AVRoutePickerView *_route;
 }
 @end
 
 @implementation PlayerViewController
 +(NSDictionary*)lastSession:(anixart::ReleaseID)releaseID {
-    return [Prefs() dictionaryForKey:HistoryKey(releaseID)];
+    NSString *history = HistoryKey(releaseID);
+    NSDictionary *saved = [Prefs() dictionaryForKey:history];
+    if (!saved || !saved[@"source"] || !saved[@"position"] || !saved[@"type"]) return nil;
+    auto source = anixart::EpisodeSourceID([saved[@"source"] longLongValue]);
+    double time = [Prefs() doubleForKey:TimeKey(history,source,[saved[@"position"] intValue])];
+    return playback::resume(time,0) > 0 ? saved : nil;
 }
 +(double)progressForRelease:(anixart::ReleaseID)releaseID source:(anixart::EpisodeSourceID)sourceID position:(int32_t)position {
     return [Prefs() doubleForKey:TimeKey(HistoryKey(releaseID),sourceID,position)];
@@ -244,12 +260,16 @@ static NSString *QualityName(NSString *label) {
     _shade = [CAGradientLayer layer];
     _shade.colors = @[(id)[UIColor colorWithWhite:0 alpha:.85].CGColor,(id)[UIColor colorWithWhite:0 alpha:.12].CGColor,(id)[UIColor colorWithWhite:0 alpha:.8].CGColor];
     [_chrome.layer addSublayer:_shade];
-    _heading = [self label:17 weight:UIFontWeightSemibold inView:_chrome];
+    _heading = [self label:16 weight:UIFontWeightSemibold inView:_chrome];
     _subtitle = [self label:13 weight:UIFontWeightRegular inView:_chrome];
     _subtitle.textColor = [UIColor colorWithWhite:1 alpha:.77];
     _elapsed = [self label:12 weight:UIFontWeightMedium inView:_chrome];
     _duration = [self label:12 weight:UIFontWeightMedium inView:_chrome];
     _duration.textAlignment = NSTextAlignmentRight;
+    _separator = [self label:13 weight:UIFontWeightMedium inView:_chrome];
+    _separator.text = @"/";
+    _separator.textAlignment = NSTextAlignmentCenter;
+    _separator.textColor = [UIColor colorWithWhite:1 alpha:.55];
     _elapsed.font = _duration.font = [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightMedium];
     _close = [self button:@"chevron.down" label:@"Закрыть" action:@selector(closePlayer)];
     _prev = [self button:@"backward.end.fill" label:@"Предыдущая серия" action:@selector(previousEpisode)];
@@ -273,6 +293,11 @@ static NSString *QualityName(NSString *label) {
     _route.tintColor = UIColor.whiteColor;
     _route.activeTintColor = [UIColor colorWithRed:.96 green:.33 blue:.43 alpha:1];
     [_chrome addSubview:_route];
+    _buffer = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
+    _buffer.trackTintColor = UIColor.clearColor;
+    _buffer.progressTintColor = [UIColor colorWithWhite:1 alpha:.55];
+    _buffer.userInteractionEnabled = NO;
+    [_chrome addSubview:_buffer];
     _slider = [UISlider new];
     _slider.minimumTrackTintColor = _route.activeTintColor;
     _slider.maximumTrackTintColor = [UIColor colorWithWhite:1 alpha:.42];
@@ -280,9 +305,6 @@ static NSString *QualityName(NSString *label) {
     [_slider addTarget:self action:@selector(scrub) forControlEvents:UIControlEventValueChanged];
     [_slider addTarget:self action:@selector(endScrub) forControlEvents:UIControlEventTouchUpInside|UIControlEventTouchUpOutside|UIControlEventTouchCancel];
     [_chrome addSubview:_slider];
-    _spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleLarge];
-    _spinner.color = UIColor.whiteColor;
-    [self.view addSubview:_spinner];
     _status = [self label:15 weight:UIFontWeightMedium inView:self.view];
     _status.textAlignment = NSTextAlignmentCenter;
     _status.numberOfLines = 2;
@@ -297,13 +319,34 @@ static NSString *QualityName(NSString *label) {
     _notice.clipsToBounds = YES;
     _notice.textAlignment = NSTextAlignmentCenter;
     _notice.hidden = YES;
+    _seekCircle = [UIView new];
+    _seekCircle.hidden = YES;
+    _seekCircle.userInteractionEnabled = NO;
+    _seekCircle.backgroundColor = [UIColor colorWithWhite:0 alpha:.48];
+    _seekCircle.layer.cornerRadius = 70;
+    [self.view addSubview:_seekCircle];
+    _seekArrows = [[UIImageView alloc] initWithFrame:CGRectMake(46,32,48,48)];
+    _seekArrows.contentMode = UIViewContentModeScaleAspectFit;
+    _seekArrows.tintColor = UIColor.whiteColor;
+    [_seekCircle addSubview:_seekArrows];
+    _seekHint = [self label:16 weight:UIFontWeightSemibold inView:_seekCircle];
+    _seekHint.frame = CGRectMake(0,82,140,24);
+    _seekHint.textAlignment = NSTextAlignmentCenter;
+    _previewTime = [self label:32 weight:UIFontWeightSemibold inView:self.view];
+    _previewTime.textAlignment = NSTextAlignmentCenter;
+    _previewTime.hidden = YES;
+    _previewTime.layer.shadowOpacity = .85;
+    _previewTime.layer.shadowRadius = 4;
     UITapGestureRecognizer *single = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped)];
     UITapGestureRecognizer *doubleTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(doubleTapped:)];
     doubleTap.numberOfTapsRequired = 2;
     [single requireGestureRecognizerToFail:doubleTap];
     UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(holdSpeed:)];
     hold.minimumPressDuration = .4;
-    for (UIGestureRecognizer *g in @[single,doubleTap,hold]) {
+    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(panTimeline:)];
+    pan.maximumNumberOfTouches = 1;
+    UIPinchGestureRecognizer *pinch = [[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(pinchFit:)];
+    for (UIGestureRecognizer *g in @[single,doubleTap,hold,pan,pinch]) {
         g.delegate = self;
         [self.view addGestureRecognizer:g];
     }
@@ -350,11 +393,44 @@ static NSString *QualityName(NSString *label) {
     _elapsed.frame = CGRectMake(x+4,bottom-82,60,36);
     _duration.frame = CGRectMake(right-64,bottom-82,60,36);
     _slider.frame = CGRectMake(x+67,bottom-86,MAX(1,width-134),44);
+    BOOL wide = width >= 520;
+    [_rate setImage:wide ? [UIImage systemImageNamed:@"speedometer"] : nil forState:UIControlStateNormal];
+    [_qualityButton setImage:wide ? [UIImage systemImageNamed:@"rectangle.on.rectangle"] : nil forState:UIControlStateNormal];
+    _rate.imageEdgeInsets = _qualityButton.imageEdgeInsets = UIEdgeInsetsMake(0,-6,0,0);
+    _separator.hidden = !wide;
+    _duration.textAlignment = wide ? NSTextAlignmentLeft : NSTextAlignmentRight;
+    _elapsed.textAlignment = wide ? NSTextAlignmentRight : NSTextAlignmentLeft;
+    _elapsed.font = _duration.font = [UIFont monospacedDigitSystemFontOfSize:wide ? 13 : 12 weight:UIFontWeightMedium];
+    if (wide) {
+        _lock.frame = CGRectMake(right-44,top,44,50);
+        _qualityButton.frame = CGRectMake(right-136,top,92,50);
+        _rate.frame = CGRectMake(right-216,top,80,50);
+        _heading.frame = CGRectMake(x+56,top+4,width-282,22);
+        _subtitle.frame = CGRectMake(x+56,top+26,width-282,20);
+        _play.frame = CGRectMake(mid-36,cy-36,72,72);
+        _play.layer.cornerRadius = 36;
+        _prev.frame = CGRectMake(mid-148,cy-24,48,48);
+        _next.frame = CGRectMake(mid+100,cy-24,48,48);
+        _slider.frame = CGRectMake(x+8,bottom-84,width-16,40);
+        _elapsed.frame = CGRectMake(x,bottom-44,64,44);
+        _separator.frame = CGRectMake(x+64,bottom-44,18,44);
+        _duration.frame = CGRectMake(x+82,bottom-44,64,44);
+        _fit.frame = CGRectMake(right-48,bottom-44,48,44);
+        _pipButton.frame = CGRectMake(right-96,bottom-44,48,44);
+        CGFloat trailing = right-(_pip ? 96 : 48);
+        _list.frame = CGRectMake(trailing-48,bottom-44,48,44);
+        _route.frame = CGRectMake(trailing-96,bottom-44,48,44);
+        _more.frame = CGRectMake(trailing-144,bottom-44,48,44);
+    }
+    CGRect track = [_slider trackRectForBounds:_slider.bounds];
+    _buffer.frame = CGRectMake(_slider.frame.origin.x+track.origin.x,CGRectGetMidY(_slider.frame)-1,track.size.width,2);
     _skip.frame = CGRectMake(right-168,bottom-125,160,34);
-    _spinner.center = CGPointMake(mid,cy-18);
-    _status.frame = CGRectMake(x,cy-1,width,46);
+    if (wide && CGRectIntersectsRect(_skip.frame,_next.frame))
+        _skip.frame = CGRectMake(right-168,top+53,160,34);
+    _status.frame = CGRectMake(x,top+51,width,46);
     _status.userInteractionEnabled = NO;
     _retry.frame = CGRectMake(mid-70,cy+48,140,40);
+    _previewTime.frame = CGRectMake(mid-116,MAX(top+48,cy-100),232,44);
     _notice.frame = CGRectMake(mid-MIN(145,width/2),top+53,MIN(width,290),36);
     [self updateSkip];
 }
@@ -409,7 +485,7 @@ static NSString *QualityName(NSString *label) {
     if (!_ready || _ended || _closing || _seeking || _failed || _played < 1) return;
     double current = [self currentTime];
     if (!playback::valid(current)) return;
-    if (current < 3) {
+    if (!playback::resume(current,[self length])) {
         [Prefs() removeObjectForKey:self.timeKey];
         return;
     }
@@ -436,14 +512,17 @@ static NSString *QualityName(NSString *label) {
     _failed = NO;
     _ready = NO;
     _ended = NO;
-    _holding = _scrubbing = _seeking = NO;
+    _holding = _scrubbing = _seeking = _panActive = NO;
+    _seekCircle.hidden = YES;
+    _previewTime.hidden = YES;
+    _seekHintUntil = 0;
+    _buffer.progress = 0;
     ++_seekGeneration;
     _started = CACurrentMediaTime();
     [_player pause];
     [_player replaceCurrentItemWithPlayerItem:nil];
+    _status.hidden = NO;
     _status.text = message;
-    _spinner.hidden = NO;
-    [_spinner startAnimating];
     _retry.hidden = YES;
     _play.hidden = YES;
     _slider.enabled = NO;
@@ -467,7 +546,7 @@ static NSString *QualityName(NSString *label) {
     _quality = nil;
     _tried = [NSMutableSet set];
     _heading.text = _name;
-    _subtitle.text = [NSString stringWithFormat:@"%@  ·  %@  ·  %@",[self episodeTitle:_index],_voice,_source];
+    _subtitle.text = [NSString stringWithFormat:@"%@%@  ·  %@  ·  %@",_episodes[index]->is_filler ? @"Филлер · " : @"",[self episodeTitle:_index],_voice,_source];
     _prev.enabled = index > 0;
     _next.enabled = playback::hasNext(index,_episodes.size());
     _qualityButton.enabled = NO;
@@ -540,6 +619,9 @@ static NSString *QualityName(NSString *label) {
     [_qualityButton setTitle:QualityName(label) forState:UIControlStateNormal];
     _qualityButton.enabled = _streams.count > 1;
     AVPlayerItem *item = [AVPlayerItem playerItemWithURL:_streams[label]];
+    NSInteger cap = [Prefs() integerForKey:capKey];
+    if (cap > 0 && [_streams[label].pathExtension.lowercaseString isEqual:@"m3u8"])
+        item.preferredMaximumResolution = CGSizeMake(ceil(cap*16.0/9.0),cap);
     AVMutableMetadataItem *title = [AVMutableMetadataItem new];
     title.identifier = AVMetadataCommonIdentifierTitle;
     title.value = [NSString stringWithFormat:@"%@ · %@",_name,[self episodeTitle:_index]];
@@ -557,7 +639,7 @@ static NSString *QualityName(NSString *label) {
     _locked = NO;
     [_lock setImage:[UIImage systemImageNamed:@"lock.open"] forState:UIControlStateNormal];
     [_player pause];
-    [_spinner stopAnimating];
+    _status.hidden = NO;
     _status.text = message;
     _retry.hidden = NO;
     _play.hidden = YES;
@@ -568,7 +650,9 @@ static NSString *QualityName(NSString *label) {
 -(void)streamFailed {
     if (_failed || _closing) return;
     double current = [self currentTime];
-    double position = _ready && !_seeking && playback::valid(current) ? current : _resumeAt;
+    double position = playback::switchPosition(current,_resumeAt,_ready,_seeking);
+    _resumeAt = position;
+    [self saveProgress];
     NSString *alternative = [self bestQuality];
     if (alternative && _tried.count < 3) {
         [self openQuality:alternative at:position];
@@ -576,7 +660,13 @@ static NSString *QualityName(NSString *label) {
         [self showError:@"Видео недоступно. Проверь соединение или выбери другой источник."];
     }
 }
--(void)retry { [self loadEpisode:_index]; }
+-(void)retry {
+    double position = playback::switchPosition([self currentTime],_resumeAt,_ready,_seeking);
+    BOOL paused = _ready && !_wantsPlay;
+    [self loadEpisode:_index];
+    if (paused) _wantsPlay = NO;
+    if (playback::valid(position) && position > 0) _resumeAt = position;
+}
 -(void)previousEpisode { [self loadEpisode:_index-1]; }
 -(void)nextEpisode { [self loadEpisode:_index+1]; }
 
@@ -600,8 +690,18 @@ static NSString *QualityName(NSString *label) {
 -(void)tick {
     if (_closing) return;
     double now = CACurrentMediaTime();
+    if (playback::expired(_sleepDeadline,now)) {
+        _sleepDeadline = 0;
+        _wantsPlay = NO;
+        [_player pause];
+        [self saveProgress];
+        if (_locked) [self toggleLock];
+        [self showControls:YES];
+        [self showNotice:@"Таймер сна · пауза"];
+    }
     double delta = now-_lastTick;
     _lastTick = now;
+    if (now >= _seekHintUntil) _seekCircle.hidden = YES;
     if (now > _noticeUntil && !_holding) _notice.hidden = YES;
     UIApplication.sharedApplication.idleTimerDisabled = _oldIdle || (!_failed && _wantsPlay && !_ended);
     if (_failed) return;
@@ -611,7 +711,7 @@ static NSString *QualityName(NSString *label) {
         if (item && item.status == AVPlayerItemStatusReadyToPlay) {
             _ready = YES;
             _status.text = nil;
-            [_spinner stopAnimating];
+            _status.hidden = YES;
             _play.hidden = NO;
             double saved = playback::resume(_resumeAt,[self length]);
             if (saved > 0) {
@@ -638,16 +738,28 @@ static NSString *QualityName(NSString *label) {
     if (!_seeking && (playing || !_wantsPlay || _scrubbing || _interrupted)) _started = now;
     if (waiting && _wantsPlay && now-_started > 30) { [self streamFailed]; return; }
     BOOL buffering = waiting && _wantsPlay && !_scrubbing && now-_started > .8;
-    if (buffering) [_spinner startAnimating]; else [_spinner stopAnimating];
     _play.hidden = NO;
-    _spinner.hidden = buffering && !_chrome.hidden;
-    if (buffering && !_chrome.hidden && now >= _noticeUntil) [self showNotice:@"Буферизация…"];
+    if (buffering && now >= _noticeUntil) [self showNotice:@"Буферизация…"];
+    if (!buffering && [_notice.text isEqualToString:@"Буферизация…"]) {
+        _notice.hidden = YES;
+        _noticeUntil = 0;
+    }
     BOOL active = playing || (waiting && _wantsPlay);
     [_play setImage:[UIImage systemImageNamed:_ended ? @"arrow.counterclockwise" : active ? @"pause.fill" : @"play.fill"] forState:UIControlStateNormal];
     _play.accessibilityLabel = _ended ? @"Сначала" : active ? @"Пауза" : @"Воспроизвести";
     _pipButton.enabled = _pip.isPictureInPicturePossible || _pip.isPictureInPictureActive;
     double time = [self currentTime], duration = [self length];
     _slider.enabled = playback::valid(duration) && duration > 0;
+    double buffered = 0;
+    if (_slider.enabled) {
+        for (NSValue *value in item.loadedTimeRanges) {
+            CMTimeRange range = value.CMTimeRangeValue;
+            double start = CMTimeGetSeconds(range.start);
+            double end = start + CMTimeGetSeconds(range.duration);
+            if (start <= time+.25 && end >= time && playback::valid(end)) buffered = MAX(buffered,end/duration);
+        }
+    }
+    _buffer.progress = MIN(1,buffered);
     if (!_scrubbing && !_seeking) {
         _elapsed.text = [PlayerViewController timeString:time];
         _duration.text = [PlayerViewController timeString:duration];
@@ -697,6 +809,37 @@ static NSString *QualityName(NSString *label) {
         });
     }];
 }
+-(BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer*)gesture {
+    if (![gesture isKindOfClass:UIPanGestureRecognizer.class]) return YES;
+    CGPoint velocity = [(UIPanGestureRecognizer*)gesture velocityInView:self.view];
+    return _ready && !_locked && !_scrubbing && !_seeking && _slider.enabled && fabs(velocity.x) > fabs(velocity.y);
+}
+-(void)panTimeline:(UIPanGestureRecognizer*)pan {
+    if (pan.state == UIGestureRecognizerStateBegan) {
+        _panStart = _panTarget = [self currentTime];
+        if (!playback::valid(_panStart)) return;
+        _panActive = YES;
+        [self beginScrub];
+        [self showControls:YES];
+    }
+    if (!_panActive) return;
+    if (pan.state == UIGestureRecognizerStateChanged) {
+        double duration = [self length];
+        if (!playback::valid(duration) || duration <= 0) return;
+        double fraction = [pan translationInView:self.view].x / MAX(1,self.view.bounds.size.width);
+        _panTarget = playback::scrubTarget(_panStart,fraction,duration);
+        _slider.value = _panTarget / duration;
+        _elapsed.text = [PlayerViewController timeString:_panTarget];
+        _previewTime.text = _elapsed.text;
+        _previewTime.hidden = NO;
+    } else if (pan.state == UIGestureRecognizerStateEnded || pan.state == UIGestureRecognizerStateCancelled || pan.state == UIGestureRecognizerStateFailed) {
+        _previewTime.hidden = YES;
+        _panActive = _scrubbing = NO;
+        if (pan.state == UIGestureRecognizerStateEnded) [self seek:_panTarget];
+        else if (_wantsPlay) [self playAtSpeed];
+        [self showControls:YES];
+    }
+}
 -(void)beginScrub {
     _scrubbing = YES;
     [_player pause];
@@ -704,9 +847,12 @@ static NSString *QualityName(NSString *label) {
 -(void)scrub {
     _elapsed.text = [PlayerViewController timeString:_slider.value * [self length]];
     _hideAt = CACurrentMediaTime()+4;
+    _previewTime.text = _elapsed.text;
+    _previewTime.hidden = !_scrubbing;
     if (!_scrubbing) [self seek:_slider.value * [self length]];
 }
 -(void)endScrub {
+    _previewTime.hidden = YES;
     _scrubbing = NO;
     [self seek:_slider.value * [self length]];
     [self showControls:YES];
@@ -728,10 +874,27 @@ static NSString *QualityName(NSString *label) {
 -(void)doubleTapped:(UITapGestureRecognizer*)tap {
     if (_locked || !_ready || !_slider.enabled) return;
     CGFloat fraction = [tap locationInView:self.view].x / MAX(1,self.view.bounds.size.width);
-    if (fraction > .37 && fraction < .63) { [self togglePlayback]; return; }
-    int jump = playback::step((int)[Prefs() integerForKey:stepKey]) * (fraction < .5 ? -1 : 1);
-    [self seek:[self currentTime]+jump];
-    [self showNotice:[NSString stringWithFormat:@"%+d с",jump]];
+    int jump = playback::jump(fraction,(int)[Prefs() integerForKey:stepKey]);
+    double now = CACurrentMediaTime();
+    if (now >= _seekHintUntil || (_seekSum < 0) != (jump < 0)) _seekSum = 0;
+    double start = _seeking ? _resumeAt : [self currentTime];
+    double target = playback::clamp(start+jump,[self length]);
+    if (!playback::valid(start)) return;
+    _seekSum += (int)round(target-start);
+    [self seek:target];
+    _seekHintUntil = now + .85;
+    CGRect safe = self.view.safeAreaLayoutGuide.layoutFrame;
+    CGFloat center = CGRectGetMinX(safe)+CGRectGetWidth(safe)*(jump < 0 ? .21 : .79);
+    center = MAX(CGRectGetMinX(safe)+70, MIN(center,CGRectGetMaxX(safe)-70));
+    _seekCircle.frame = CGRectMake(center-70,CGRectGetMidY(safe)-70,140,140);
+    _seekArrows.image = [UIImage systemImageNamed:jump < 0 ? @"backward.fill" : @"forward.fill"];
+    _seekHint.text = [NSString stringWithFormat:@"%d сек.",abs(_seekSum)];
+    _seekCircle.hidden = NO;
+    [_seekCircle.layer removeAllAnimations];
+    _seekCircle.alpha = 1;
+    [UIView animateWithDuration:.22 delay:.63 options:UIViewAnimationOptionBeginFromCurrentState animations:^{
+        self->_seekCircle.alpha = 0;
+    } completion:nil];
 }
 -(void)holdSpeed:(UILongPressGestureRecognizer*)gesture {
     if (gesture.state == UIGestureRecognizerStateBegan && !_locked && _player.rate > 0) {
@@ -752,6 +915,11 @@ static NSString *QualityName(NSString *label) {
     [self showControls:YES];
     if (_locked) [self showNotice:@"Управление заблокировано"];
 }
+-(void)pinchFit:(UIPinchGestureRecognizer*)pinch {
+    if (_locked || !_ready || pinch.state != UIGestureRecognizerStateEnded) return;
+    BOOL fit = [_video.videoGravity isEqualToString:AVLayerVideoGravityResizeAspect];
+    if ((fit && pinch.scale > 1.12) || (!fit && pinch.scale < .88)) [self changeFit];
+}
 -(void)changeFit {
     BOOL fit = [_video.videoGravity isEqualToString:AVLayerVideoGravityResizeAspect];
     _video.videoGravity = fit ? AVLayerVideoGravityResizeAspectFill : AVLayerVideoGravityResizeAspect;
@@ -761,10 +929,16 @@ static NSString *QualityName(NSString *label) {
     if (_closing || _ended || note.object != _player.currentItem) return;
     _ended = YES;
     _wantsPlay = NO;
-    [self markWatched];
+    if (_played >= 5) [self markWatched];
     [Prefs() removeObjectForKey:self.timeKey];
-    [Prefs() removeObjectForKey:_history];
-    if ([Prefs() boolForKey:nextKey] && playback::hasNext(_index,_episodes.size())) [self nextEpisode];
+    NSDictionary *last = [Prefs() dictionaryForKey:_history];
+    if ([last[@"position"] intValue] == _episodes[_index]->position &&
+        [last[@"source"] longLongValue] == static_cast<int64_t>(_sourceID))
+        [Prefs() removeObjectForKey:_history];
+    BOOL stopHere = playback::stopAtEnd(_sleepAfterEpisode,_sleepDeadline,CACurrentMediaTime());
+    _sleepAfterEpisode = NO;
+    if (stopHere) _sleepDeadline = 0;
+    if (!stopHere && [Prefs() boolForKey:nextKey] && playback::hasNext(_index,_episodes.size())) [self nextEpisode];
     else {
         if (_locked) [self toggleLock];
         [self showControls:YES];
@@ -840,7 +1014,7 @@ static NSString *QualityName(NSString *label) {
         [menu addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
             [Prefs() setInteger:playback::resolution(key.UTF8String) forKey:capKey];
             if ([key isEqualToString:self->_quality] && !self->_failed) return;
-            double position = self->_ready && !self->_seeking ? [self currentTime] : self->_resumeAt;
+            double position = playback::switchPosition([self currentTime],self->_resumeAt,self->_ready,self->_seeking);
             [self saveProgress];
             [self->_tried removeAllObjects];
             [self openQuality:key at:position];
@@ -849,22 +1023,131 @@ static NSString *QualityName(NSString *label) {
     [self presentMenu:menu from:_qualityButton];
 }
 -(void)chooseEpisode {
-    AXEpisodePicker *picker = [[AXEpisodePicker alloc] initWithStyle:UITableViewStyleInsetGrouped];
-    picker.title = _voice.length ? _voice : @"Серии";
-    NSMutableArray *names = [NSMutableArray array];
+    AXEpisodePicker *picker = [[AXEpisodePicker alloc] initWithStyle:UITableViewStylePlain];
+    picker.navigationItem.titleView = AXPlaybackTitle(@"Серии",[NSString stringWithFormat:@"%@ · %@",_voice,_source]);
+    NSMutableArray *entries = [NSMutableArray array];
     for (NSInteger i=0;i<(NSInteger)_episodes.size();++i) {
-        NSString *label = [self episodeTitle:i];
-        if (_episodes[i]->is_filler) label = [label stringByAppendingString:@" · Филлер"];
-        [names addObject:label];
+        auto ep = _episodes[i];
+        double time = [PlayerViewController progressForRelease:_releaseID source:_sourceID position:ep->position];
+        NSString *detail = i == _index ? @"Сейчас воспроизводится" : time > 0 ?
+            [@"Продолжить с " stringByAppendingString:[PlayerViewController timeString:time]] :
+            ep->is_watched ? @"Просмотрено" : @"Смотреть";
+        [entries addObject:@{@"name":[self episodeTitle:i],@"watched":@(ep->is_watched),@"filler":@(ep->is_filler),@"detail":detail}];
     }
-    picker.names = names;
+    picker.entries = entries;
     picker.selected = _index;
     __weak PlayerViewController *weakSelf = self;
-    picker.choose = ^(NSInteger index) { [weakSelf loadEpisode:index]; };
+    NSUInteger generation = _generation;
+    picker.choose = ^(NSInteger index) {
+        PlayerViewController *player = weakSelf;
+        if (player && !player->_closing && generation == player->_generation) [player loadEpisode:index];
+    };
     [self presentViewController:[[UINavigationController alloc] initWithRootViewController:picker] animated:YES completion:nil];
+}
+-(void)changePlaybackSource:(anixart::EpisodeSourceID)source name:(NSString*)name type:(anixart::EpisodeTypeID)type voice:(NSString*)voice {
+    const auto releaseID = _releaseID;
+    const int32_t position = _episodes[_index]->position;
+    const NSUInteger generation = _generation, request = ++_sourceRequest;
+    __block std::vector<anixart::Episode::Ptr> list;
+    [self showNotice:@"Проверяем наличие серии…"];
+    [[LibanixartApi sharedInstance] asyncCall:^BOOL(anixart::Api *api) {
+        for (auto ep : api->episodes().get_release_episodes(releaseID,type,source,anixart::Episode::Sort::FromLeast))
+            if (ep) list.push_back(ep);
+        return NO;
+    } completion:^(BOOL failed) {
+        if (self->_closing || generation != self->_generation || request != self->_sourceRequest) return;
+        if (failed) { [self showNotice:@"Источник недоступен"]; return; }
+        NSInteger match = NSNotFound;
+        for (size_t i=0;i<list.size();++i) if (list[i]->position == position) { match = i; break; }
+        if (match == NSNotFound) { [self showNotice:@"Этой серии нет в источнике"]; return; }
+        double time = playback::switchPosition([self currentTime],self->_resumeAt,self->_ready,self->_seeking);
+        BOOL resume = self->_failed || self->_wantsPlay;
+        [self saveProgress];
+        // Never save the old item's timestamp under the replacement source.
+        self->_ready = NO;
+        self->_episodes = std::move(list);
+        self->_sourceID = source;
+        self->_typeID = type;
+        self->_source = name;
+        self->_voice = voice;
+        [self loadEpisode:match];
+        self->_resumeAt = playback::valid(time) ? time : 0;
+        self->_wantsPlay = resume;
+    }];
+}
+-(void)showPlaybackChoicesForType:(anixart::EpisodeTypeID)type voice:(NSString*)voice choosingVoice:(BOOL)voices {
+    const auto releaseID = _releaseID;
+    const NSUInteger generation = _generation, request = ++_sourceRequest;
+    NSMutableArray<NSDictionary*> *choices = [NSMutableArray array];
+    [self showNotice:voices ? @"Ищем озвучки…" : @"Ищем источники…"];
+    [[LibanixartApi sharedInstance] asyncCall:^BOOL(anixart::Api *api) {
+        if (voices) {
+            for (auto item : api->episodes().get_release_types(releaseID)) if (item)
+                [choices addObject:AXVoiceEntry(item)];
+        } else {
+            for (auto item : api->episodes().get_release_sources(releaseID,type)) if (item)
+                [choices addObject:AXSourceEntry(item)];
+        }
+        return NO;
+    } completion:^(BOOL failed) {
+        if (self->_closing || generation != self->_generation || request != self->_sourceRequest) return;
+        if (failed || !choices.count) { [self showNotice:@"Нет доступных вариантов"]; return; }
+        if (self.presentedViewController && !self.presentedViewController.isBeingDismissed) return;
+        AXChoiceList *list = [[AXChoiceList alloc] initWithStyle:UITableViewStylePlain];
+        list.inPlayer = YES;
+        list.voices = voices;
+        list.context = [self episodeTitle:self->_index];
+        list.heading = voices ? nil : voice;
+        list.items = choices;
+        if (voices) list.selectedID = @(static_cast<int64_t>(self->_typeID));
+        else if (static_cast<int64_t>(type) == static_cast<int64_t>(self->_typeID))
+            list.selectedID = @(static_cast<int64_t>(self->_sourceID));
+        NSNumber *active = list.selectedID;
+        __weak PlayerViewController *owner = self;
+        list.pick = ^(NSDictionary *entry) {
+            [owner dismissViewControllerAnimated:YES completion:^{
+                PlayerViewController *player = owner;
+                if (!player || player->_closing || generation != player->_generation || request != player->_sourceRequest) return;
+                int64_t value = [entry[@"id"] longLongValue];
+                NSString *name = entry[@"name"];
+                if (voices) [player showPlaybackChoicesForType:anixart::EpisodeTypeID(value) voice:name choosingVoice:NO];
+                else if ([active isEqual:entry[@"id"]]) [player retry];
+                else [player changePlaybackSource:anixart::EpisodeSourceID(value) name:name type:type voice:voice];
+            }];
+        };
+        void (^present)(void) = ^{
+            if (!self->_closing && generation == self->_generation && !self.presentedViewController)
+                [self presentViewController:[[UINavigationController alloc] initWithRootViewController:list] animated:YES completion:nil];
+        };
+        if (self.presentedViewController.isBeingDismissed && self.presentedViewController.transitionCoordinator)
+            [self.presentedViewController.transitionCoordinator animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context) { present(); }];
+        else present();
+    }];
 }
 -(void)options {
     UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"Воспроизведение" message:_source preferredStyle:UIAlertControllerStyleActionSheet];
+    [menu addAction:[UIAlertAction actionWithTitle:@"Сменить озвучку" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [self showPlaybackChoicesForType:self->_typeID voice:self->_voice choosingVoice:YES];
+    }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"Сменить источник" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [self showPlaybackChoicesForType:self->_typeID voice:self->_voice choosingVoice:NO];
+    }]];
+    NSString *timerTitle = @"Таймер сна";
+    if (_sleepAfterEpisode) timerTitle = @"Таймер сна · до конца серии";
+    else if (_sleepDeadline > 0) timerTitle = [NSString stringWithFormat:@"Таймер сна · %@",[PlayerViewController timeString:MAX(0,_sleepDeadline-CACurrentMediaTime())]];
+    [menu addAction:[UIAlertAction actionWithTitle:timerTitle style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Таймер сна" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+        for (NSNumber *number in @[@15,@30,@45,@60,@(-1),@0]) {
+            int minutes = number.intValue;
+            NSString *title = minutes > 0 ? [NSString stringWithFormat:@"%d мин",minutes] : (minutes ? @"До конца серии" : @"Выключить");
+            [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *choice) {
+                self->_sleepAfterEpisode = minutes == -1;
+                self->_sleepDeadline = minutes > 0 ? CACurrentMediaTime()+minutes*60 : 0;
+                [self showNotice:minutes ? [@"Таймер · " stringByAppendingString:title] : @"Таймер выключен"];
+            }]];
+        }
+        [self presentMenu:sheet from:self->_more];
+    }]];
     BOOL autoNext = [Prefs() boolForKey:nextKey];
     [menu addAction:[UIAlertAction actionWithTitle:autoNext ? @"Выключить автопереход" : @"Включить автопереход" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         [Prefs() setBool:!autoNext forKey:nextKey];
@@ -879,6 +1162,17 @@ static NSString *QualityName(NSString *label) {
             self->_wantsPlay = YES;
             [self seek:0];
         }]];
+        AVPlayerItem *current = _player.currentItem;
+        AVMediaSelectionGroup *audio = [current.asset mediaSelectionGroupForMediaCharacteristic:AVMediaCharacteristicAudible];
+        if (audio.options.count > 1) {
+            AVMediaSelectionOption *active = [current.currentMediaSelection selectedMediaOptionInMediaSelectionGroup:audio];
+            for (AVMediaSelectionOption *track in audio.options) {
+                NSString *name = [NSString stringWithFormat:@"Звук · %@%@",track.displayName,[active isEqual:track] ? @" ✓" : @""];
+                [menu addAction:[UIAlertAction actionWithTitle:name style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+                    if (current == self->_player.currentItem) [current selectMediaOption:track inMediaSelectionGroup:audio];
+                }]];
+            }
+        }
         AVMediaSelectionGroup *group = [_player.currentItem.asset mediaSelectionGroupForMediaCharacteristic:AVMediaCharacteristicLegible];
         if (group.options.count) {
             AVPlayerItem *item = _player.currentItem;

@@ -15,6 +15,56 @@
 
 #import "ProfileListsView.h"
 
+@interface AXDiscussionReleaseCell : UICollectionViewCell
+@property(nonatomic,strong) LoadableImageView *poster;
+@property(nonatomic,strong) UILabel *heading;
+@property(nonatomic,strong) UILabel *meta;
+@property(nonatomic,strong) UILabel *comments;
+@property(nonatomic,strong) UIImageView *bubble;
+@end
+
+@implementation AXDiscussionReleaseCell
+-(instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    self.contentView.backgroundColor = [AppColorProvider foregroundColor1];
+    self.contentView.layer.cornerRadius = 16;
+    self.contentView.layer.cornerCurve = kCACornerCurveContinuous;
+    _poster = [LoadableImageView new];
+    _poster.layer.cornerRadius = 7;
+    _poster.clipsToBounds = YES;
+    _poster.contentMode = UIViewContentModeScaleAspectFill;
+    _poster.backgroundColor = [AppColorProvider foregroundColor2];
+    _heading = [UILabel new];
+    _heading.numberOfLines = 2;
+    _heading.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+    _heading.textColor = [AppColorProvider textColor];
+    _meta = [UILabel new];
+    _comments = [UILabel new];
+    for (UILabel *label in @[_meta,_comments]) {
+        label.textColor = [AppColorProvider textSecondaryColor];
+        label.font = [UIFont systemFontOfSize:14];
+    }
+    _bubble = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"bubble.left"]];
+    _bubble.tintColor = [AppColorProvider textSecondaryColor];
+    _bubble.contentMode = UIViewContentModeScaleAspectFit;
+    for (UIView *view in @[_poster,_heading,_meta,_bubble,_comments]) [self.contentView addSubview:view];
+    return self;
+}
+-(void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat height = self.contentView.bounds.size.height;
+    CGFloat width = MAX(1,self.contentView.bounds.size.width-88);
+    _poster.frame = CGRectMake(12,(height-72)/2,48,72);
+    CGFloat lines = MIN(39,ceil([_heading sizeThatFits:CGSizeMake(width,40)].height));
+    CGFloat y = floor((height-lines-44)/2);
+    _heading.frame = CGRectMake(76,y,width,lines);
+    _meta.frame = CGRectMake(76,y+lines+2,width,18);
+    _bubble.frame = CGRectMake(76,y+lines+26,15,16);
+    _comments.frame = CGRectMake(97,y+lines+25,MAX(1,width-21),18);
+}
+@end
+
 @interface ReleaseCollectionViewCell ()
 @property(nonatomic, retain) LoadableImageView* image_view;
 @property(nonatomic, retain) UILabel* title_label;
@@ -32,6 +82,7 @@
 @property(nonatomic, retain) LoadableView* loadable_view;
 @property(nonatomic, retain) UICollectionView* collection_view;
 @property(nonatomic, retain) UILabel* empty_label;
+@property(nonatomic, strong) UIButton *configureButton;
 
 @end
 
@@ -53,7 +104,7 @@
     _image_view = [LoadableImageView new];
     _image_view.clipsToBounds = YES;
     self.contentView.layoutMargins = UIEdgeInsetsZero;
-    _image_view.layer.cornerRadius = 12;
+    _image_view.layer.cornerRadius = 16;
     _image_view.layer.cornerCurve = kCACornerCurveContinuous;
     _image_view.contentMode = UIViewContentModeScaleAspectFill;
     
@@ -205,11 +256,13 @@
     layout.scrollDirection = _axis;
     layout.sectionInset = _axis == UICollectionViewScrollDirectionVertical ?
         UIEdgeInsetsMake(12, 12, 16, 12) : UIEdgeInsetsMake(0, 12, 0, 12);
-    layout.minimumInteritemSpacing = 10;
+    if (_discussionRows) layout.sectionInset = UIEdgeInsetsMake(0,16,0,16);
+    layout.minimumInteritemSpacing = _discussionRows ? 2 : 10;
     layout.minimumLineSpacing = 12;
     
     _collection_view = [[UICollectionView alloc] initWithFrame:CGRectZero collectionViewLayout:layout];
     [_collection_view registerClass:ReleaseCollectionViewCell.class forCellWithReuseIdentifier:[ReleaseCollectionViewCell getIdentifier]];
+    [_collection_view registerClass:AXDiscussionReleaseCell.class forCellWithReuseIdentifier:@"daily-discussion"];
     _collection_view.dataSource = self;
     _collection_view.delegate = self;
     _collection_view.prefetchDataSource = self;
@@ -226,11 +279,29 @@
     _empty_label.numberOfLines = 0;
     _empty_label.text = NSLocalizedString(@"app.common.load_empty", "");
     _empty_label.hidden = YES;
+    _configureButton.hidden = YES;
     _empty_label.textAlignment = NSTextAlignmentCenter;
     
     [self.view addSubview:_collection_view];
     [self.view addSubview:_loadable_view];
     [self.view addSubview:_empty_label];
+    _configureButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    _configureButton.hidden = YES;
+    _configureButton.translatesAutoresizingMaskIntoConstraints = NO;
+    [_configureButton setTitle:@"Настроить" forState:UIControlStateNormal];
+    _configureButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    _configureButton.tintColor = [AppColorProvider textColor];
+    _configureButton.layer.cornerRadius = 21;
+    _configureButton.layer.borderWidth = 1;
+    _configureButton.layer.borderColor = UIColor.separatorColor.CGColor;
+    [_configureButton addTarget:self action:@selector(configureEmptyListPressed) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:_configureButton];
+    [NSLayoutConstraint activateConstraints:@[
+        [_configureButton.centerXAnchor constraintEqualToAnchor:_empty_label.centerXAnchor],
+        [_configureButton.topAnchor constraintEqualToAnchor:_empty_label.bottomAnchor constant:20],
+        [_configureButton.widthAnchor constraintEqualToConstant:180],
+        [_configureButton.heightAnchor constraintEqualToConstant:42]
+    ]];
     
     _collection_view.translatesAutoresizingMaskIntoConstraints = NO;
     _loadable_view.translatesAutoresizingMaskIntoConstraints = NO;
@@ -321,12 +392,27 @@
 }
 
 -(UICollectionViewCell*)collectionView:(UICollectionView *)collection_view cellForItemAtIndexPath:(NSIndexPath *)index_path {
-    ReleaseCollectionViewCell* cell = [collection_view dequeueReusableCellWithReuseIdentifier:[ReleaseCollectionViewCell getIdentifier] forIndexPath:index_path];
     NSInteger index = index_path.row;
     anixart::Release::Ptr release = [_data_provider getReleaseAtIndex:index];
     NSURL* image_url = [NSURL URLWithString:TO_NSSTRING(release->image_url)];
     NSString* episode_count = [NSString stringWithFormat:@"%d/%d %@", release->episodes_released, release->episodes_total, NSLocalizedString(@"app.release.episode_count.end", "")];
     
+    if (_discussionRows) {
+        AXDiscussionReleaseCell *row = [collection_view dequeueReusableCellWithReuseIdentifier:@"daily-discussion" forIndexPath:index_path];
+        [row.poster tryLoadImageWithURL:image_url];
+        row.heading.text = TO_NSSTRING(release->title_ru);
+        int aired = MAX(0,release->episodes_released), total = release->episodes_total;
+        NSString *meta = total > aired && aired ? [NSString stringWithFormat:@"%d из %d эп",aired,total] :
+            (MAX(aired,total) ? [NSString stringWithFormat:@"%d эп",MAX(aired,total)] : @"Анонс");
+        row.meta.text = release->grade > 0 ? [meta stringByAppendingFormat:@"  ·  ★ %.1f",release->grade] : meta;
+        int n = MAX(0,release->comment_per_day_count);
+        NSString *suffix = n%100 >= 11 && n%100 <= 14 ? @"комментариев" :
+            (n%10 == 1 ? @"комментарий" : (n%10 >= 2 && n%10 <= 4 ? @"комментария" : @"комментариев"));
+        row.comments.text = [NSString stringWithFormat:@"%d %@",n,suffix];
+        [row setNeedsLayout];
+        return row;
+    }
+    ReleaseCollectionViewCell* cell = [collection_view dequeueReusableCellWithReuseIdentifier:[ReleaseCollectionViewCell getIdentifier] forIndexPath:index_path];
     [cell setImageUrl:image_url];
     [cell setTitle:TO_NSSTRING(release->title_ru)];
     if (_axis == UICollectionViewScrollDirectionHorizontal) {
@@ -344,7 +430,8 @@
     UIEdgeInsets safe = collection_view.adjustedContentInset;
     if (_axis == UICollectionViewScrollDirectionHorizontal) {
         CGFloat height = MAX(1, collection_view.bounds.size.height - safe.top - safe.bottom);
-        return CGSizeMake(MAX(1, floor((height - caption) / 1.5)), height);
+        if (_discussionRows) return CGSizeMake(MAX(1,MIN(460,collection_view.bounds.size.width-32)),MAX(1,floor((height-4)/3)));
+        return CGSizeMake(MAX(1, MIN(112,floor((height - caption) / 1.5))), MIN(168+caption,height));
     }
     UIEdgeInsets section = collection_view_layout.sectionInset;
     CGFloat available = collection_view.bounds.size.width - safe.left - safe.right - section.left - section.right;
@@ -376,8 +463,12 @@
     [self.navigationController pushViewController:[[ReleaseViewController alloc] initWithReleaseID:release->id] animated:YES];
 }
 
+-(void)configureEmptyListPressed {
+    if (_data_provider.configureEmptyList) _data_provider.configureEmptyList();
+}
 -(void)didUpdateDataForPageableDataProvider:(PageableDataProvider*)pageable_data_provider {
     _empty_label.hidden = YES;
+    _configureButton.hidden = YES;
     [self reloadData];
 }
 
@@ -386,12 +477,14 @@
     if (![_data_provider getItemsCount]) _empty_label.attributedText = [_data_provider emptyMessage];
     [_loadable_view endLoading];
     _empty_label.hidden = [_data_provider getItemsCount] != 0;
+    _configureButton.hidden = _empty_label.hidden || !_data_provider.configureEmptyList;
     [self reloadData];
 }
 
 -(void)pageableDataProvider:(PageableDataProvider*)provider didFailPageAtIndex:(NSInteger)page {
     [_collection_view.refreshControl endRefreshing];
     _empty_label.hidden = YES;
+    _configureButton.hidden = YES;
     [_loadable_view endLoadingWithErrored:YES];
 }
 

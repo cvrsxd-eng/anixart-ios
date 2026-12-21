@@ -13,6 +13,7 @@
 
 @interface ReleasesPageableDataProvider : PageableDataProvider
 @property(nonatomic, copy) NSString *emptyHint;
+@property(nonatomic, copy) void (^configureEmptyList)(void);
 -(NSAttributedString*)emptyMessage;
 @property(nonatomic, copy) void (^countChanged)(NSInteger total);
 

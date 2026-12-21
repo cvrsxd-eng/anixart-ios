@@ -85,7 +85,9 @@ static anixart::FilterPages::UPtr countryPages(anixart::Api *api, NSString *coun
     [filter addTarget:self action:@selector(configurePersonal) forControlEvents:UIControlEventTouchUpInside];
     _page_view_controler.leadingButton = filter;
     ReleasesPageableDataProvider *personalData = [[ReleasesPageableDataProvider alloc] initWithPages:[self personalPages]];
-    personalData.emptyHint = @"По этим фильтрам ничего не нашлось. Измени страну или статус кнопкой слева от вкладок.";
+    personalData.emptyHint = @"К сожалению, не удалось ничего найти по указанным вами фильтрам";
+    __weak MainViewController *weakHome = self;
+    personalData.configureEmptyList = ^{ [weakHome configurePersonal]; };
     _personal = [[ReleasesViewController alloc] initWithReleasesPageableDataProvider:personalData];
     [_page_view_controler setPageViewControllers:@[
        _personal,

@@ -19,4 +19,8 @@
 
 @end
 
+@interface AXEpisodeInbox : UITableViewController
++(NSInteger)unreadCount;
+@end
+
 #endif /* ProfileListsPageViewController_h */

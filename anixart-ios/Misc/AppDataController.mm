@@ -7,6 +7,7 @@
 
 #import <Foundation/Foundation.h>
 #import "AppDataController.h"
+#import <Security/Security.h>
 #import "LibanixartApi.h"
 
 @interface AppSettingsDataController ()
@@ -147,7 +148,31 @@
 @property(nonatomic, retain) NSUserDefaults* user_defaults;
 @end
 
-@implementation AppDataController
+static NSDictionary *SessionQuery(void) {
+    return @{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+             (__bridge id)kSecAttrService: NSBundle.mainBundle.bundleIdentifier,
+             (__bridge id)kSecAttrAccount: @"anixart.session"};
+}
+static BOOL StoreSession(NSString *token) {
+    NSDictionary *query = SessionQuery();
+    if (!token.length) {
+        OSStatus result = SecItemDelete((__bridge CFDictionaryRef)query);
+        return result == errSecSuccess || result == errSecItemNotFound;
+    }
+    NSDictionary *values = @{(__bridge id)kSecValueData: [token dataUsingEncoding:NSUTF8StringEncoding],
+                             (__bridge id)kSecAttrAccessible: (__bridge id)kSecAttrAccessibleWhenUnlockedThisDeviceOnly};
+    OSStatus result = SecItemUpdate((__bridge CFDictionaryRef)query, (__bridge CFDictionaryRef)values);
+    if (result == errSecItemNotFound) {
+        NSMutableDictionary *item = [query mutableCopy];
+        [item addEntriesFromDictionary:values];
+        result = SecItemAdd((__bridge CFDictionaryRef)item, NULL);
+    }
+    return result == errSecSuccess;
+}
+
+@implementation AppDataController {
+    NSString *_session;
+}
 
 -(instancetype)init {
     self = [super init];
@@ -165,10 +190,35 @@
 }
 
 -(NSString*)getToken {
-    return [_user_defaults stringForKey:@"token"];
+    @synchronized (self) {
+        if (_session) return _session;
+        NSString *legacy = [_user_defaults stringForKey:@"token"];
+        if (legacy.length) {
+            _session = [legacy copy];
+            if (StoreSession(legacy)) {
+                [_user_defaults setBool:YES forKey:@"hasSecureSession"];
+                [_user_defaults removeObjectForKey:@"token"];
+            }
+            return _session;
+        }
+        // Never revive an old Keychain entry after logout or reinstall.
+        if (![_user_defaults boolForKey:@"hasSecureSession"]) return @"";
+        NSMutableDictionary *query = [SessionQuery() mutableCopy];
+        query[(__bridge id)kSecReturnData] = @YES;
+        CFTypeRef result = NULL;
+        if (SecItemCopyMatching((__bridge CFDictionaryRef)query, &result) != errSecSuccess) return @"";
+        _session = [[NSString alloc] initWithData:CFBridgingRelease(result) encoding:NSUTF8StringEncoding];
+        return _session ?: @"";
+    }
 }
 -(void)setToken:(NSString*)token {
-    [_user_defaults setObject:token forKey:@"token"];
+    @synchronized (self) {
+        _session = [token copy] ?: @"";
+        [_user_defaults removeObjectForKey:@"token"];
+        [_user_defaults setBool:NO forKey:@"hasSecureSession"];
+        if (StoreSession(_session) && _session.length)
+            [_user_defaults setBool:YES forKey:@"hasSecureSession"];
+    }
 }
 -(anixart::ProfileID)getMyProfileID {
     return static_cast<anixart::ProfileID>([_user_defaults integerForKey:@"profile_id"]);
@@ -176,6 +226,7 @@
 -(void)setMyProfileID:(anixart::ProfileID)profile_id {
     [_user_defaults setInteger:static_cast<int64_t>(profile_id) forKey:@"profile_id"];
 }
+-(void)clearSearchHistory { [_user_defaults removeObjectForKey:@"search_history"]; }
 -(NSArray<NSString*>*)getSearchHistory {
     return [_user_defaults arrayForKey:@"search_history"];
 }

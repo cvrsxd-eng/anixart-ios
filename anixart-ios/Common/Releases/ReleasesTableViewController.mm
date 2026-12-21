@@ -22,6 +22,7 @@
 @property(nonatomic, retain) UITableView* table_view;
 @property(nonatomic, retain) LoadableView* loadable_view;
 @property(nonatomic, retain) UILabel* empty_label;
+@property(nonatomic, strong) UIButton *configureButton;
 @property(nonatomic, retain) UIView* header_view;
 @property(nonatomic, retain) UIRefreshControl* refresh_control;
 
@@ -110,9 +111,27 @@
     _empty_label = [UILabel new];
     _empty_label.text = NSLocalizedString(@"app.common.load_empty", "");
     _empty_label.hidden = YES;
+    _configureButton.hidden = YES;
     
     [self.view addSubview:_loadable_view];
     [self.view addSubview:_empty_label];
+    _configureButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    _configureButton.hidden = YES;
+    _configureButton.translatesAutoresizingMaskIntoConstraints = NO;
+    [_configureButton setTitle:@"Настроить" forState:UIControlStateNormal];
+    _configureButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    _configureButton.tintColor = [AppColorProvider textColor];
+    _configureButton.layer.cornerRadius = 21;
+    _configureButton.layer.borderWidth = 1;
+    _configureButton.layer.borderColor = UIColor.separatorColor.CGColor;
+    [_configureButton addTarget:self action:@selector(configureEmptyListPressed) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:_configureButton];
+    [NSLayoutConstraint activateConstraints:@[
+        [_configureButton.centerXAnchor constraintEqualToAnchor:_empty_label.centerXAnchor],
+        [_configureButton.topAnchor constraintEqualToAnchor:_empty_label.bottomAnchor constant:20],
+        [_configureButton.widthAnchor constraintEqualToConstant:180],
+        [_configureButton.heightAnchor constraintEqualToConstant:42]
+    ]];
     
     _loadable_view.translatesAutoresizingMaskIntoConstraints = NO;
     _empty_label.translatesAutoresizingMaskIntoConstraints = NO;
@@ -170,6 +189,7 @@
 
 -(void)setIsEmpty:(BOOL)is_empty {
     _empty_label.hidden = !is_empty;
+    _configureButton.hidden = _empty_label.hidden || !_data_provider.configureEmptyList;
 }
 
 -(NSInteger)tableView:(UITableView*)table_view numberOfRowsInSection:(NSInteger)section {
@@ -179,7 +199,7 @@
     return [_data_provider getItemsCount];
 }
 -(CGFloat)tableView:(UITableView*)table_view heightForRowAtIndexPath:(NSIndexPath*)index_path {
-    return MAX(175, MIN(108, floor(table_view.bounds.size.width * .27)) * 1.5 + 30);
+    return MAX(175, MIN(104, floor(table_view.bounds.size.width * .27)) * 1.5 + 32);
 }
 -(UITableViewCell*)tableView:(UITableView*)table_view cellForRowAtIndexPath:(NSIndexPath*)index_path {
     NSInteger index = [index_path item];
@@ -229,8 +249,12 @@ prefetchRowsAtIndexPaths:(NSArray<NSIndexPath*>*)index_paths {
     return [_data_provider getContextMenuConfigurationForItemAtIndex:index_path.row];
 }
 
+-(void)configureEmptyListPressed {
+    if (_data_provider.configureEmptyList) _data_provider.configureEmptyList();
+}
 -(void)didUpdateDataForPageableDataProvider:(PageableDataProvider*)pageable_data_provider {
     _empty_label.hidden = YES;
+    _configureButton.hidden = YES;
     [self reloadData];
 }
 

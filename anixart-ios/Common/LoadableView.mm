@@ -197,13 +197,15 @@ static NSURLSession *imageSession;
 -(void)fetchImage:(NSURL*)url original:(NSURL*)original generation:(NSUInteger)generation retry:(BOOL)retry {
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
     [request setValue:@"image/webp,image/jpeg,image/png,image/*;q=0.8" forHTTPHeaderField:@"Accept"];
+    BOOL hasAlternate = ![url isEqual:original];
+    if (hasAlternate) request.timeoutInterval = 4;
     request.cachePolicy = retry ? NSURLRequestReloadIgnoringLocalCacheData : NSURLRequestUseProtocolCachePolicy;
     __weak LoadableImageView *weakSelf = self;
     _url_load_task = [imageSession dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class] ? [(NSHTTPURLResponse*)response statusCode] : 0;
         BOOL ok = !error && status >= 200 && status < 300;
         UIImage *image = ok && data.length ? [UIImage imageWithData:data] : nil;
-        if (!image && error) {
+        if (!image && (error || status >= 500 || status == 429)) {
             NSCachedURLResponse *saved = [imageSession.configuration.URLCache cachedResponseForRequest:request];
             if (saved.data.length) image = [UIImage imageWithData:saved.data];
         }
@@ -218,7 +220,7 @@ static NSURLSession *imageSession;
                 view.image = image;
             } else if (!retry && (![url isEqual:original] || error || status >= 500 || status == 408 || ok)) {
                 ++retries;
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, hasAlternate ? 0 : NSEC_PER_SEC), dispatch_get_main_queue(), ^{
                     LoadableImageView *current = weakSelf;
                     if (current && generation == current.imageGeneration)
                         [current fetchImage:original original:original generation:generation retry:YES];
@@ -237,5 +239,92 @@ static NSURLSession *imageSession;
 }
 -(void)dealloc {
     [_url_load_task cancel];
+}
+@end
+
+@interface AXMirroredImage : LoadableImageView
+@property(nonatomic, weak) UIImageView *backdrop;
+@end
+@implementation AXMirroredImage
+-(void)setImage:(UIImage*)image {
+    [super setImage:image];
+    self.backdrop.image = image;
+}
+@end
+
+@implementation AXArtworkHeader {
+    BOOL _profileMode;
+    UIImageView *_back;
+    UIVisualEffectView *_blur;
+    UIView *_sheet, *_ring, *_presence;
+    CAGradientLayer *_fade;
+}
+-(instancetype)initForProfile:(BOOL)profile {
+    self = [super initWithFrame:CGRectZero];
+    if (!self) return nil;
+    _profileMode = profile;
+    self.clipsToBounds = YES;
+    _back = [UIImageView new];
+    _back.contentMode = UIViewContentModeScaleAspectFill;
+    _back.clipsToBounds = YES;
+    _back.backgroundColor = [AppColorProvider foregroundColor1];
+    [self addSubview:_back];
+    _blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial]];
+    [_back addSubview:_blur];
+    _fade = [CAGradientLayer layer];
+    [self.layer addSublayer:_fade];
+    _sheet = [UIView new];
+    _sheet.layer.cornerRadius = 28;
+    _sheet.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
+    _sheet.hidden = !profile;
+    [self addSubview:_sheet];
+    _ring = [UIView new];
+    _ring.layer.cornerRadius = profile ? 54 : 30;
+    [self addSubview:_ring];
+    AXMirroredImage *image = [AXMirroredImage new];
+    image.backdrop = _back;
+    image.layer.cornerRadius = profile ? 48 : 30;
+    image.clipsToBounds = YES;
+    image.contentMode = UIViewContentModeScaleAspectFill;
+    _artwork = image;
+    [self addSubview:image];
+    _presence = [UIView new];
+    _presence.backgroundColor = UIColor.systemGreenColor;
+    _presence.layer.borderWidth = 3;
+    _presence.layer.cornerRadius = 10;
+    _presence.hidden = YES;
+    [self addSubview:_presence];
+    return self;
+}
+-(void)setOnline:(BOOL)value {
+    _online = value;
+    _presence.hidden = !_profileMode || !value;
+}
+-(void)traitCollectionDidChange:(UITraitCollection*)previous {
+    [super traitCollectionDidChange:previous];
+    [self setNeedsLayout];
+}
+-(void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat width = CGRectGetWidth(self.bounds), center = floor(width/2);
+    UIColor *surface = [AppColorProvider backgroundColor];
+    _sheet.backgroundColor = _ring.backgroundColor = surface;
+    _presence.layer.borderColor = surface.CGColor;
+    _back.frame = CGRectMake(0,0,width,_profileMode ? 186 : 340);
+    _blur.frame = _back.bounds;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _fade.frame = _back.frame;
+    _fade.colors = @[(id)[surface colorWithAlphaComponent:.12].CGColor,(id)[surface colorWithAlphaComponent:_profileMode ? .58 : 1].CGColor];
+    [CATransaction commit];
+    if (_profileMode) {
+        _sheet.frame = CGRectMake(0,158,width,80);
+        _ring.frame = CGRectMake(center-54,104,108,108);
+        _artwork.frame = CGRectInset(_ring.frame,6,6);
+        _presence.frame = CGRectMake(center+26,184,20,20);
+    } else {
+        _ring.frame = CGRectMake(center-100,20,200,300);
+        _artwork.frame = _ring.frame;
+    }
 }
 @end

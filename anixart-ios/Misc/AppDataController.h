@@ -108,6 +108,7 @@ struct General {
 -(anixart::ProfileID)getMyProfileID;
 -(void)setMyProfileID:(anixart::ProfileID)profile_id;
 
+-(void)clearSearchHistory;
 -(NSArray<NSString*>*)getSearchHistory;
 -(void)addSearchHistoryItem:(NSString*)item;
 -(NSString*)getSearchHistoryItemAtIndex:(NSUInteger)index;

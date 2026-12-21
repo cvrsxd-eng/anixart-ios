@@ -130,7 +130,7 @@
 @property(nonatomic, retain) UILabel* title_label;
 @property(nonatomic, retain) UILabel* description_label;
 @property(nonatomic, retain) LoadableImageView* image_view;
-@property(nonatomic, retain) CAGradientLayer* gradient_layer;
+@property(nonatomic, strong) UIProgressView *progress;
 
 +(NSString*)getIdentifier;
 -(instancetype)initWithFrame:(CGRect)frame;
@@ -140,8 +140,13 @@
 -(void)setDescription:(NSString*)description;
 @end
 
-@interface DiscoverInterestingView : UIView <UICollectionViewDelegate, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout> {
+@interface DiscoverInterestingView : UIView <UICollectionViewDelegate, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, LoadableViewDelegate> {
+    BOOL _refreshing;
     std::vector<anixart::Interesting::Ptr> _interesting_arr;
+    CGFloat _previousWidth;
+    NSTimer *_carouselTimer;
+    double _elapsed;
+    NSInteger _currentBanner;
 }
 @property(nonatomic, weak) id<DiscoverInterestingViewDelegate> delegate;
 @property(nonatomic, strong) LibanixartApi* api_proxy;
@@ -208,49 +213,39 @@
 }
 
 -(void)setup {
-    self.layer.cornerRadius = 12.0;
-    self.layer.masksToBounds = YES;
-    
-    _gradient_layer = [CAGradientLayer layer];
-    _gradient_layer.startPoint = CGPointMake(0, 0.3);
-    _gradient_layer.endPoint = CGPointMake(0, 1);
-    
     _image_view = [LoadableImageView new];
-
+    _image_view.layer.cornerRadius = 16;
+    _image_view.layer.cornerCurve = kCACornerCurveContinuous;
+    _image_view.clipsToBounds = YES;
+    _image_view.contentMode = UIViewContentModeScaleAspectFill;
     _title_label = [UILabel new];
-    [_title_label setFont:[UIFont boldSystemFontOfSize:_title_label.font.pointSize]];
-    
+    _title_label.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
     _description_label = [UILabel new];
     _description_label.numberOfLines = 2;
-    
-    [self.layer addSublayer:_gradient_layer];
-    [self setBackgroundView:_image_view];
-    [self addSubview:_title_label];
-    [self addSubview:_description_label];
-    
-    _title_label.translatesAutoresizingMaskIntoConstraints = NO;
-    _description_label.translatesAutoresizingMaskIntoConstraints = NO;
-    [NSLayoutConstraint activateConstraints:@[
-        [_title_label.topAnchor constraintGreaterThanOrEqualToAnchor:self.layoutMarginsGuide.topAnchor],
-        [_title_label.leadingAnchor constraintEqualToAnchor:self.layoutMarginsGuide.leadingAnchor],
-        [_title_label.trailingAnchor constraintEqualToAnchor:self.layoutMarginsGuide.trailingAnchor],
-
-        [_description_label.topAnchor constraintEqualToAnchor:_title_label.bottomAnchor constant:5],
-        [_description_label.leadingAnchor constraintEqualToAnchor:self.layoutMarginsGuide.leadingAnchor],
-        [_description_label.trailingAnchor constraintEqualToAnchor:self.layoutMarginsGuide.trailingAnchor],
-        [_description_label.bottomAnchor constraintEqualToAnchor:self.layoutMarginsGuide.bottomAnchor]
-    ]];
+    _description_label.font = [UIFont systemFontOfSize:14.5];
+    _progress = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
+    _progress.trackTintColor = [UIColor colorWithWhite:0 alpha:.15];
+    _progress.progressTintColor = UIColor.whiteColor;
+    [self.contentView addSubview:_image_view];
+    [_image_view addSubview:_progress];
+    [self.contentView addSubview:_title_label];
+    [self.contentView addSubview:_description_label];
 }
 -(void)setupLayout {
-    self.backgroundColor = [AppColorProvider foregroundColor1];
-    _gradient_layer.colors = @[(id)[UIColor clearColor].CGColor, (id)[AppColorProvider backgroundColor].CGColor];
-    _image_view.backgroundColor = [UIColor clearColor];
+    self.backgroundColor = [AppColorProvider backgroundColor];
+    _image_view.backgroundColor = [AppColorProvider foregroundColor1];
     _title_label.textColor = [AppColorProvider textColor];
     _description_label.textColor = [AppColorProvider textSecondaryColor];
 }
 -(void)layoutSubviews {
     [super layoutSubviews];
-    _gradient_layer.frame = self.bounds;
+    CGFloat width = CGRectGetWidth(self.contentView.bounds);
+    CGFloat picture = floor(width * 9.0 / 16);
+    _image_view.frame = CGRectMake(0,0,width,picture);
+    _progress.frame = CGRectMake(0,picture-3,width,3);
+    _title_label.frame = CGRectMake(4,picture+8,MAX(1,width-8),22);
+    _description_label.frame = CGRectMake(4,picture+32,MAX(1,width-8),36);
+    [_description_label sizeToFit];
 }
 
 -(void)traitCollectionDidChange:(UITraitCollection *)previous_trait_collection {
@@ -274,6 +269,68 @@
 
 @implementation DiscoverInterestingView
 
+-(CGFloat)bannerWidth {
+    return MIN(400,MAX(1,self.bounds.size.width-52));
+}
+-(CGSize)intrinsicContentSize {
+    return CGSizeMake(UIViewNoIntrinsicMetric,ceil([self bannerWidth]*9.0/16)+74);
+}
+-(void)layoutSubviews {
+    [super layoutSubviews];
+    if (_previousWidth == self.bounds.size.width) return;
+    _previousWidth = self.bounds.size.width;
+    [self invalidateIntrinsicContentSize];
+    [_collection_view.collectionViewLayout invalidateLayout];
+    [_collection_view setContentOffset:CGPointZero animated:NO];
+    _currentBanner = 0;
+    _elapsed = 0;
+}
+-(void)didMoveToWindow {
+    [super didMoveToWindow];
+    [_carouselTimer invalidate];
+    _carouselTimer = nil;
+    if (!self.window) return;
+    __weak DiscoverInterestingView *weakSelf = self;
+    _carouselTimer = [NSTimer scheduledTimerWithTimeInterval:.1 repeats:YES block:^(NSTimer *timer) {
+        DiscoverInterestingView *owner = weakSelf;
+        if (!owner) { [timer invalidate]; return; }
+        [owner advanceCarousel];
+    }];
+}
+-(void)advanceCarousel {
+    BOOL enabled = _interesting_arr.size() > 1 && !UIAccessibilityIsReduceMotionEnabled() && !UIAccessibilityIsVoiceOverRunning();
+    if (!_collection_view.window || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+    if (CGRectGetMaxY([self convertRect:self.bounds toView:self.window]) <= 0) return;
+    if (_collection_view.dragging || _collection_view.decelerating || _collection_view.tracking) return;
+    if (enabled) _elapsed += .1;
+    for (DiscoverInterestingViewCell *cell in _collection_view.visibleCells) {
+        NSInteger index = [_collection_view indexPathForCell:cell].item;
+        cell.progress.hidden = !enabled || index != _currentBanner;
+        cell.progress.progress = MIN(1,_elapsed/7);
+    }
+    if (!enabled || _elapsed < 7) return;
+    _elapsed = 0;
+    _currentBanner = (_currentBanner+1) % _interesting_arr.size();
+    [self scrollToBanner:_currentBanner animated:_currentBanner != 0];
+}
+-(CGFloat)offsetForBanner:(NSInteger)index {
+    CGFloat maximum = MAX(0,_collection_view.contentSize.width-_collection_view.bounds.size.width);
+    return MIN(maximum,MAX(0,index*([self bannerWidth]+12)));
+}
+-(void)scrollToBanner:(NSInteger)index animated:(BOOL)animated {
+    [_collection_view setContentOffset:CGPointMake([self offsetForBanner:index],0) animated:animated];
+}
+-(void)scrollViewWillBeginDragging:(UIScrollView*)scrollView { _elapsed = 0; }
+-(void)scrollViewWillEndDragging:(UIScrollView*)scrollView withVelocity:(CGPoint)velocity targetContentOffset:(inout CGPoint*)target {
+    if (_interesting_arr.empty()) return;
+    CGFloat stride = [self bannerWidth]+12;
+    NSInteger index = (NSInteger)round(target->x/stride);
+    if (fabs(velocity.x) > .25) index = _currentBanner + (velocity.x > 0 ? 1 : -1);
+    _currentBanner = MAX(0,MIN(index,(NSInteger)_interesting_arr.size()-1));
+    target->x = [self offsetForBanner:_currentBanner];
+    _elapsed = 0;
+}
+
 -(instancetype)init {
     self = [super init];
     
@@ -281,14 +338,18 @@
     
     [self setup];
     [self setupLayout];
-    [self refresh];
     
     return self;
 }
 -(void)setup {
     _loadable_view = [LoadableView new];
+    _loadable_view.delegate = self;
     
     UICollectionViewFlowLayout* layout = [UICollectionViewFlowLayout new];
+    self.layoutMargins = UIEdgeInsetsZero;
+    self.insetsLayoutMarginsFromSafeArea = NO;
+    layout.minimumLineSpacing = 12;
+    layout.sectionInset = UIEdgeInsetsMake(0,16,0,16);
     layout.scrollDirection = UICollectionViewScrollDirectionHorizontal;
     _collection_view = [[UICollectionView alloc] initWithFrame:CGRectZero collectionViewLayout:layout];
     [_collection_view registerClass:DiscoverInterestingViewCell.class forCellWithReuseIdentifier:[DiscoverInterestingViewCell getIdentifier]];
@@ -296,8 +357,9 @@
     _collection_view.delegate = self;
     _collection_view.showsHorizontalScrollIndicator = NO;
 
-    [self addSubview:_loadable_view];
+    _collection_view.decelerationRate = UIScrollViewDecelerationRateFast;
     [self addSubview:_collection_view];
+    [self addSubview:_loadable_view];
     
     _loadable_view.translatesAutoresizingMaskIntoConstraints = NO;
     _collection_view.translatesAutoresizingMaskIntoConstraints = NO;
@@ -318,16 +380,30 @@
     self.backgroundColor = [AppColorProvider backgroundColor];
 }
 
+-(void)didReloadForLoadableView:(LoadableView*)view { [self refresh]; }
 -(void)refresh {
-    [_loadable_view startLoading];
-    
+    if (_refreshing) return;
+    _refreshing = YES;
+    if (_interesting_arr.empty()) {
+        _loadable_view.hidden = NO;
+        [_loadable_view startLoading];
+    }
     __block std::vector<anixart::Interesting::Ptr> new_items;
-    [_api_proxy performAsyncBlock:^BOOL(anixart::Api* api) {
-        new_items = api->search().interesting()->get();
-        return YES;
-    } withUICompletion:^{
+    [_api_proxy asyncCall:^BOOL(anixart::Api* api) {
+        auto pages = api->search().interesting();
+        if (!pages) return YES;
+        for (auto item : pages->get()) if (item) new_items.push_back(item);
+        return new_items.empty();
+    } completion:^(BOOL failed) {
+        self->_refreshing = NO;
+        BOOL error = failed && self->_interesting_arr.empty();
+        [self->_loadable_view endLoadingWithErrored:error];
+        self->_loadable_view.hidden = !error;
+        if (failed) return;
         self->_interesting_arr = std::move(new_items);
-        [self->_loadable_view endLoading];
+        self->_elapsed = 0;
+        self->_currentBanner = 0;
+        self->_collection_view.contentOffset = CGPointZero;
         [self->_collection_view reloadData];
     }];
 }
@@ -342,6 +418,7 @@
     anixart::Interesting::Ptr& interesting = _interesting_arr[index];
     NSURL* image_url = [NSURL URLWithString:TO_NSSTRING(interesting->image_url)];
     
+    cell.progress.hidden = YES;
     [cell setImageUrl:image_url];
     [cell setTitle:TO_NSSTRING(interesting->title)];
     [cell setDescription:TO_NSSTRING(interesting->description)];
@@ -349,7 +426,7 @@
 }
 
 -(CGSize)collectionView:(UICollectionView *)collection_view layout:(UICollectionViewLayout *)collection_view_layout sizeForItemAtIndexPath:(NSIndexPath *)index_path {
-    return CGSizeMake(collection_view.frame.size.height * (16. / 9), collection_view.frame.size.height);
+    return CGSizeMake([self bannerWidth],MAX(1,collection_view.bounds.size.height));
 }
 
 -(void)collectionView:(UICollectionView *)collection_view didSelectItemAtIndexPath:(NSIndexPath *)index_path {
@@ -558,7 +635,7 @@
     _content_stack_view.axis = UILayoutConstraintAxisVertical;
     _content_stack_view.distribution = UIStackViewDistributionEqualSpacing;
     _content_stack_view.alignment = UIStackViewAlignmentCenter;
-    _content_stack_view.spacing = 14;
+    _content_stack_view.spacing = 18;
     
     _interesting_view = [DiscoverInterestingView new];
     _interesting_view.delegate = self;
@@ -574,6 +651,7 @@
     _recomended_section_view.layoutMargins = UIEdgeInsetsMake(10, 0, 0, 0);
     
     _discussing_view_controller = [[ReleasesCollectionViewController alloc] initWithAxis:UICollectionViewScrollDirectionHorizontal];
+    _discussing_view_controller.discussionRows = YES;
     _discussing_view_controller.is_container_view_controller = YES;
     [self addChildViewController:_discussing_view_controller];
     
@@ -636,12 +714,11 @@
         [_content_stack_view.bottomAnchor constraintEqualToAnchor:_scroll_view.bottomAnchor],
         
         [_interesting_view.widthAnchor constraintEqualToAnchor:_content_stack_view.widthAnchor],
-        [_interesting_view.heightAnchor constraintEqualToConstant:200],
         [_options_view.widthAnchor constraintEqualToAnchor:_content_stack_view.layoutMarginsGuide.widthAnchor],
         [_recomended_section_view.widthAnchor constraintEqualToAnchor:_content_stack_view.widthAnchor],
         [_recomended_section_view.heightAnchor constraintEqualToConstant:290],
         [_discussing_section_view.widthAnchor constraintEqualToAnchor:_content_stack_view.widthAnchor],
-        [_discussing_section_view.heightAnchor constraintEqualToConstant:290],
+        [_discussing_section_view.heightAnchor constraintEqualToConstant:386],
         [_watching_section_view.widthAnchor constraintEqualToAnchor:_content_stack_view.widthAnchor],
         [_watching_section_view.heightAnchor constraintEqualToConstant:290],
         [_collections_section_view.widthAnchor constraintEqualToAnchor:_content_stack_view.widthAnchor],

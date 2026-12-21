@@ -118,13 +118,13 @@
 +(UIColor*)getColorForListStatus:(anixart::Profile::ListStatus)list_status {
     switch (list_status) {
         case anixart::Profile::ListStatus::Watching:
-            return [UIColor systemIndigoColor];
-        case anixart::Profile::ListStatus::Plan:
-            return [UIColor systemYellowColor];
-        case anixart::Profile::ListStatus::Watched:
             return [UIColor systemGreenColor];
-        case anixart::Profile::ListStatus::HoldOn:
+        case anixart::Profile::ListStatus::Plan:
             return [UIColor systemPurpleColor];
+        case anixart::Profile::ListStatus::Watched:
+            return [UIColor systemIndigoColor];
+        case anixart::Profile::ListStatus::HoldOn:
+            return [UIColor systemOrangeColor];
         case anixart::Profile::ListStatus::Dropped:
             return [UIColor systemRedColor];
         default:
@@ -299,10 +299,10 @@
 }
 -(void)setupLayout {
     _total_indicator_view.backgroundColor = [AppColorProvider foregroundColor1];
-    _watching_indicator_view.backgroundColor = [UIColor systemIndigoColor];
-    _plan_indicator_view.backgroundColor = [UIColor systemYellowColor];
-    _watched_indicator_view.backgroundColor = [UIColor systemGreenColor];
-    _holdon_indicator_view.backgroundColor = [UIColor systemPurpleColor];
+    _watching_indicator_view.backgroundColor = [UIColor systemGreenColor];
+    _plan_indicator_view.backgroundColor = [UIColor systemPurpleColor];
+    _watched_indicator_view.backgroundColor = [UIColor systemIndigoColor];
+    _holdon_indicator_view.backgroundColor = [UIColor systemOrangeColor];
     _dropped_indicator_view.backgroundColor = [UIColor systemRedColor];
 }
 
@@ -316,12 +316,13 @@
     if (_indicator_constraints) {
         [NSLayoutConstraint deactivateConstraints:_indicator_constraints];
     }
-    if (total_lists_count != 0) {
+    _total_indicator_view.hidden = total_lists_count <= 0;
+    if (total_lists_count > 0) {
         _indicator_constraints = @[
-            [_watching_indicator_view.widthAnchor constraintLessThanOrEqualToAnchor:_total_indicator_view.widthAnchor multiplier:(_watching_count / total_lists_count)],
-            [_plan_indicator_view.widthAnchor constraintLessThanOrEqualToAnchor:_total_indicator_view.widthAnchor multiplier:(_plan_count / total_lists_count)],
-            [_watched_indicator_view.widthAnchor constraintLessThanOrEqualToAnchor:_total_indicator_view.widthAnchor multiplier:(_watched_count / total_lists_count)],
-            [_holdon_indicator_view.widthAnchor constraintLessThanOrEqualToAnchor:_total_indicator_view.widthAnchor multiplier:(_holdon_count / total_lists_count)],
+            [_watching_indicator_view.widthAnchor constraintEqualToAnchor:_total_indicator_view.widthAnchor multiplier:(_watching_count / total_lists_count)],
+            [_plan_indicator_view.widthAnchor constraintEqualToAnchor:_total_indicator_view.widthAnchor multiplier:(_plan_count / total_lists_count)],
+            [_watched_indicator_view.widthAnchor constraintEqualToAnchor:_total_indicator_view.widthAnchor multiplier:(_watched_count / total_lists_count)],
+            [_holdon_indicator_view.widthAnchor constraintEqualToAnchor:_total_indicator_view.widthAnchor multiplier:(_holdon_count / total_lists_count)],
             [_dropped_indicator_view.trailingAnchor constraintEqualToAnchor:_total_indicator_view.trailingAnchor]
         ];
         [NSLayoutConstraint activateConstraints:_indicator_constraints];

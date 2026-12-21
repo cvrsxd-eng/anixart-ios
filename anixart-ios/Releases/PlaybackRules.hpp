@@ -30,6 +30,19 @@ inline int rank(int quality, int cap) {
 }
 inline double speed(double value) { return value >= 0.5 && value <= 2.0 ? value : 1.0; }
 inline int step(int value) { return value == 5 || value == 15 || value == 30 ? value : 10; }
+inline int jump(double fraction, int setting) { return fraction < 0.5 ? -step(setting) : step(setting); }
 inline int opening(int value) { return value == 60 || value == 75 || value == 120 ? value : 90; }
+inline bool expired(double deadline, double now) { return deadline > 0 && now >= deadline; }
+inline bool stopAtEnd(bool afterEpisode, double deadline, double now) {
+    return afterEpisode || expired(deadline,now);
+}
+inline double switchPosition(double current, double pending, bool ready, bool seeking) {
+    if (ready && !seeking && valid(current)) return current;
+    return valid(pending) ? pending : 0;
+}
+inline double scrubTarget(double start, double fraction, double duration) {
+    if (!valid(duration) || duration <= 0) return 0;
+    return clamp(start + fraction * (duration < 180 ? duration : 180),duration);
+}
 inline bool hasNext(long index, long count) { return index >= 0 && index < count-1; }
 }

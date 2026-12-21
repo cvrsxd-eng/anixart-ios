@@ -1,3 +1,4 @@
+#import "ReleasesSearchHistoryTableViewController.h"
 //
 //  SearchViewController.m
 //  anixart-ios
@@ -48,10 +49,16 @@
     _search_bar.autoresizingMask = UIViewAutoresizingFlexibleHeight;
     _search_bar.searchBarStyle = UISearchBarStyleMinimal;
     _search_bar.searchTextField.backgroundColor = [AppColorProvider searchSurface];
-    _search_bar.searchTextField.layer.cornerRadius = 18;
+    _search_bar.searchTextField.layer.cornerRadius = 16;
+    _search_bar.searchTextField.layer.cornerCurve = kCACornerCurveContinuous;
+    _search_bar.searchTextField.clearButtonMode = UITextFieldViewModeWhileEditing;
+    _search_bar.searchTextField.textColor = [AppColorProvider textColor];
+    _search_bar.searchTextField.returnKeyType = UIReturnKeySearch;
+    _search_bar.searchTextField.autocorrectionType = UITextAutocorrectionTypeNo;
+    _search_bar.searchTextField.autocapitalizationType = UITextAutocapitalizationTypeNone;
     _search_bar.searchTextField.clipsToBounds = YES;
     _search_bar.tintColor = [AppColorProvider primaryColor];
-    _search_bar.searchTextField.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    _search_bar.searchTextField.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:[UIFont systemFontOfSize:16]];
     _search_bar.searchTextField.adjustsFontForContentSizeCategory = YES;
     __weak SearchViewController* weakSelf = self;
     _back_bar_button = [[UIBarButtonItem alloc] initWithPrimaryAction:[UIAction actionWithTitle:@"" image:[UIImage systemImageNamed:@"chevron.left"] identifier:nil handler:^(UIAction* action){
@@ -134,6 +141,12 @@
     
     _inline_view_controller = [_data_source inlineViewControllerForSearchViewController:self];
     [self showInlineSearchViewController:_inline_view_controller];
+    [self searchBar:search_bar textDidChange:search_bar.text];
+}
+-(void)searchBar:(UISearchBar*)bar textDidChange:(NSString*)text {
+    UIViewController *target = _inline_view_controller ?: _content_view_controller;
+    if ([target isKindOfClass:ReleasesSearchHistoryTableViewController.class])
+        [(ReleasesSearchHistoryTableViewController*)target filterHistory:text];
 }
 
 -(void)searchBarSearchButtonClicked:(UISearchBar *)search_bar {
@@ -151,12 +164,14 @@
 
 -(IBAction)searchBarCancelButtonPressed:(UIBarButtonItem*)sender {
     _search_bar.text = @"";
+    [self searchBar:_search_bar textDidChange:@""];
     [_search_bar endEditing:YES];
     [self setBarButtonsHidden:YES];
     [self hideInlineSearchViewController];
 }
 -(void)onBackButtonPressed {
     _search_bar.text = @"";
+    [self searchBar:_search_bar textDidChange:@""];
     [_search_bar endEditing:YES];
     [self setBarButtonsHidden:YES];
     [self hideInlineSearchViewController];
@@ -168,6 +183,7 @@
         return;
     }
     _search_bar.text = text;
+    [self searchBar:_search_bar textDidChange:text];
 }
 
 -(void)endSearching {

@@ -17,6 +17,129 @@
 
 #import "ReleaseViewController.h"
 
+static NSString *AXEpisodeKey(NSString *suffix) {
+    auto uid = [[AppDataController sharedInstance] getMyProfileID];
+    return [NSString stringWithFormat:@"episodes.%lld.%@",static_cast<int64_t>(uid),suffix];
+}
+static NSArray<NSDictionary*> *AXEpisodeEvents(void) {
+    return [NSUserDefaults.standardUserDefaults arrayForKey:AXEpisodeKey(@"events")] ?: @[];
+}
+static NSInteger AXUnreadCount(void) {
+    NSInteger count = 0;
+    for (NSDictionary *entry in AXEpisodeEvents()) if (![entry[@"read"] boolValue]) ++count;
+    return count;
+}
+static void AXMarkEpisodes(NSNumber *rid) {
+    NSMutableArray *result = [NSMutableArray array];
+    for (NSDictionary *entry in AXEpisodeEvents()) {
+        NSMutableDictionary *copy = [entry mutableCopy];
+        if (!rid || [entry[@"id"] isEqual:rid]) copy[@"read"] = @YES;
+        [result addObject:copy];
+    }
+    [NSUserDefaults.standardUserDefaults setObject:result forKey:AXEpisodeKey(@"events")];
+}
+static void AXRecordEpisodes(const std::vector<anixart::Release::Ptr>& releases) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSString *key = AXEpisodeKey(@"counts");
+    NSMutableDictionary *counts = [[defaults dictionaryForKey:key] mutableCopy] ?: [NSMutableDictionary dictionary];
+    NSMutableArray *events = [AXEpisodeEvents() mutableCopy];
+    for (const auto& release : releases) {
+        if (!release || release->episodes_released < 0) continue;
+        NSNumber *rid = @(static_cast<int64_t>(release->id));
+        NSString *identifier = rid.stringValue;
+        NSNumber *previous = counts[identifier];
+        int current = release->episodes_released;
+        if (previous && current <= previous.intValue) continue;
+        counts[identifier] = @(current);
+        if (!previous) continue;
+        [events insertObject:@{@"id":rid,@"count":@(current),@"read":@NO,@"date":NSDate.date,
+            @"title":TO_NSSTRING(release->title_ru) ?: @"Релиз"} atIndex:0];
+    }
+    if (events.count > 100) [events removeObjectsInRange:NSMakeRange(100,events.count-100)];
+    [defaults setObject:events forKey:AXEpisodeKey(@"events")];
+    [defaults setObject:counts forKey:key];
+}
+@implementation AXEpisodeInbox {
+    NSArray<NSDictionary*> *_entries;
+    BOOL _busy;
+    UIButton *_footer;
+}
++(NSInteger)unreadCount { return AXUnreadCount(); }
+-(void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"Новые серии";
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Прочитать все" style:UIBarButtonItemStylePlain target:self action:@selector(markAll)];
+    self.refreshControl = [UIRefreshControl new];
+    [self.refreshControl addTarget:self action:@selector(checkEpisodes) forControlEvents:UIControlEventValueChanged];
+    _footer = [UIButton buttonWithType:UIButtonTypeSystem];
+    _footer.frame = CGRectMake(0,0,self.view.bounds.size.width,60);
+    [_footer addTarget:self action:@selector(checkEpisodes) forControlEvents:UIControlEventTouchUpInside];
+    self.tableView.tableFooterView = _footer;
+    [self reloadEntries];
+    [self checkEpisodes];
+}
+-(void)reloadEntries {
+    _entries = AXEpisodeEvents();
+    self.navigationItem.rightBarButtonItem.enabled = AXUnreadCount() > 0;
+    [self.tableView reloadData];
+}
+-(void)checkEpisodes {
+    if (_busy) return;
+    _busy = YES;
+    _footer.enabled = NO;
+    [_footer setTitle:@"Проверяем список «Смотрю»…" forState:UIControlStateNormal];
+    const auto uid = [[AppDataController sharedInstance] getMyProfileID];
+    __block std::vector<anixart::Release::Ptr> all;
+    [[LibanixartApi sharedInstance] asyncCall:^BOOL(anixart::Api *api) {
+        using namespace anixart;
+        auto pages = api->releases().profile_list(uid,Profile::ListStatus::Watching,Profile::ListSort::Ascending,0);
+        if (!pages) return YES;
+        auto rows = pages->get();
+        while (!rows.empty()) {
+            size_t previous = all.size();
+            for (auto release : rows) if (release) all.push_back(release);
+            if (pages->is_end() || previous == all.size() || all.size() >= 1000) break;
+            rows = pages->next();
+        }
+        return NO;
+    } completion:^(BOOL failed) {
+        self->_busy = NO;
+        self->_footer.enabled = YES;
+        [self.refreshControl endRefreshing];
+        if (!failed && static_cast<int64_t>(uid) == static_cast<int64_t>([[AppDataController sharedInstance] getMyProfileID])) {
+            AXRecordEpisodes(all);
+            [self reloadEntries];
+        }
+        [self->_footer setTitle:failed ? @"Не удалось проверить · Повторить" : @"Проверить ещё раз" forState:UIControlStateNormal];
+    }];
+}
+-(void)markAll {
+    AXMarkEpisodes(nil);
+    [self reloadEntries];
+}
+-(NSString*)tableView:(UITableView*)table titleForHeaderInSection:(NSInteger)section {
+    return _entries.count ? @"Обновления списка «Смотрю»" : @"Пока нет обновлений. Первая проверка запоминает число серий. Следующие покажут новые выпуски.";
+}
+-(NSInteger)tableView:(UITableView*)table numberOfRowsInSection:(NSInteger)section { return _entries.count; }
+-(UITableViewCell*)tableView:(UITableView*)table cellForRowAtIndexPath:(NSIndexPath*)path {
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    NSDictionary *entry = _entries[path.row];
+    cell.textLabel.text = entry[@"title"];
+    cell.textLabel.numberOfLines = 2;
+    NSString *date = [NSDateFormatter localizedStringFromDate:entry[@"date"] dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterShortStyle];
+    cell.detailTextLabel.text = [NSString stringWithFormat:@"Вышло серий %@ · %@",entry[@"count"],date];
+    cell.imageView.image = [UIImage systemImageNamed:[entry[@"read"] boolValue] ? @"bell" : @"bell.badge.fill"];
+    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    return cell;
+}
+-(void)tableView:(UITableView*)table didSelectRowAtIndexPath:(NSIndexPath*)path {
+    NSNumber *rid = _entries[path.row][@"id"];
+    AXMarkEpisodes(rid);
+    [self reloadEntries];
+    [self.navigationController pushViewController:[[ReleaseViewController alloc] initWithReleaseID:anixart::ReleaseID(rid.longLongValue)] animated:YES];
+}
+@end
+
 @interface SortedBookmarkList : UIViewController {
     anixart::ProfileID _owner;
     anixart::Profile::ListStatus _status;
@@ -80,7 +203,14 @@
     _provider.emptyHint = @"В этом списке пока нет релизов.";
     _provider.countChanged = ^(NSInteger total) {
         SortedBookmarkList *owner = weakSelf;
+        if (!owner) return;
         NSInteger loaded = [owner.provider getItemsCount];
+        if (owner->_status == anixart::Profile::ListStatus::Watching &&
+            static_cast<int64_t>(owner->_owner) == static_cast<int64_t>([[AppDataController sharedInstance] getMyProfileID])) {
+            std::vector<anixart::Release::Ptr> releases;
+            for (NSInteger i=0;i<loaded;++i) releases.push_back([owner.provider getReleaseAtIndex:i]);
+            AXRecordEpisodes(releases);
+        }
         owner.counter.text = total >= loaded ? [NSString stringWithFormat:@"%ld всего",(long)total] : [NSString stringWithFormat:@"%ld загружено",(long)loaded];
         owner.randomButton.enabled = loaded > 0;
     };

@@ -1,3 +1,4 @@
+#import "SettingsProfileViewController.h"
 //
 //  ProfileViewController.m
 //  iOSAnixart
@@ -156,6 +157,12 @@
 @property(nonatomic) BOOL is_ui_inited;
 
 @property(nonatomic, retain) LoadableImageView* avatar_image_view;
+@property(nonatomic,strong) AXArtworkHeader *profileHeader;
+@property(nonatomic) BOOL refreshAfterEdit;
+@property(nonatomic,strong) UILabel *registrationLabel;
+@property(nonatomic,strong) UILabel *scoreLabel;
+@property(nonatomic,strong) UIImageView *verifiedIcon;
+@property(nonatomic,strong) UIStackView *shortcuts;
 @property(nonatomic, retain) UILabel* username_label;
 @property(nonatomic, retain) UILabel* custom_status_label;
 @property(nonatomic, retain) ProfileRolesView* roles_view;
@@ -163,6 +170,7 @@
 @property(nonatomic, retain) UIButton* action_button;
 
 @property(nonatomic, retain) ProfileStatsBlockView* stats_view;
+@property(nonatomic, strong) UIStackView *watchSummary;
 @property(nonatomic, retain) ProfileActionsView* actions_view;
 @property(nonatomic, retain) ProfileListsView* lists_view;
 @property(nonatomic, retain) RelativeNamedSectionView* lists_section_view;
@@ -778,6 +786,7 @@ static size_t PROFILE_WATCH_DYNAMICS_COLLECTION_VIEW_HEIGHT = 200;
     _app_data_controller = [AppDataController sharedInstance];
     _profile = profile;
     _profile_id = profile->id;
+    _is_my_profile = static_cast<int64_t>(_profile_id) == static_cast<int64_t>([_app_data_controller getMyProfileID]);
     _is_ui_inited = NO;
     
     return self;
@@ -849,22 +858,47 @@ static size_t PROFILE_WATCH_DYNAMICS_COLLECTION_VIEW_HEIGHT = 200;
     _content_stack_view.axis = UILayoutConstraintAxisVertical;
     _content_stack_view.distribution = UIStackViewDistributionEqualSpacing;
     _content_stack_view.alignment = UIStackViewAlignmentCenter;
-    _content_stack_view.spacing = 5;
-    _content_stack_view.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(0, 8, 0, 8);
-    
-    _avatar_image_view = [LoadableImageView new];
-    _avatar_image_view.clipsToBounds = YES;
-    _avatar_image_view.layer.cornerRadius = 40;
-    
+    _content_stack_view.spacing = 10;
+    _content_stack_view.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(0,16,0,16);
+    _profileHeader = [[AXArtworkHeader alloc] initForProfile:YES];
+    _avatar_image_view = _profileHeader.artwork;
     _username_label = [UILabel new];
-    
+    _username_label.font = [UIFont systemFontOfSize:22 weight:UIFontWeightBold];
+    _username_label.adjustsFontSizeToFitWidth = YES;
+    _username_label.minimumScaleFactor = .7;
+    _username_label.textAlignment = NSTextAlignmentCenter;
+    _verifiedIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"checkmark.seal.fill"]];
+    _verifiedIcon.tintColor = UIColor.systemBlueColor;
+    _verifiedIcon.contentMode = UIViewContentModeScaleAspectFit;
+    UIStackView *nameRow = [[UIStackView alloc] initWithArrangedSubviews:@[_username_label,_verifiedIcon]];
+    nameRow.alignment = UIStackViewAlignmentCenter;
+    nameRow.spacing = 6;
+    _registrationLabel = [UILabel new];
+    _registrationLabel.font = [UIFont systemFontOfSize:14];
+    _registrationLabel.textColor = [AppColorProvider textSecondaryColor];
+    _registrationLabel.adjustsFontSizeToFitWidth = YES;
+    _registrationLabel.minimumScaleFactor = .8;
+    _scoreLabel = [UILabel new];
+    _scoreLabel.font = [UIFont monospacedDigitSystemFontOfSize:14 weight:UIFontWeightMedium];
+    _scoreLabel.textAlignment = NSTextAlignmentCenter;
+    _scoreLabel.layer.borderWidth = 1;
+    _scoreLabel.layer.cornerRadius = 6;
+    _scoreLabel.accessibilityLabel = @"Рейтинг";
+    UIStackView *meta = [[UIStackView alloc] initWithArrangedSubviews:@[_scoreLabel,_registrationLabel]];
+    meta.spacing = 8;
+    meta.alignment = UIStackViewAlignmentCenter;
+    [_scoreLabel.heightAnchor constraintEqualToConstant:24].active = YES;
+    [_scoreLabel setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     _custom_status_label = [UILabel new];
     _custom_status_label.numberOfLines = 0;
+    _custom_status_label.font = [UIFont systemFontOfSize:15];
     _custom_status_label.textAlignment = NSTextAlignmentCenter;
     
     NSMutableArray<NSLayoutConstraint*>* optional_constraints = [NSMutableArray arrayWithCapacity:3];
     
     _status_label = [UILabel new];
+    _status_label.font = [UIFont systemFontOfSize:13];
+    _status_label.textAlignment = NSTextAlignmentCenter;
     
     _stats_view = [ProfileStatsBlockView new];
     _stats_view.delegate = self;
@@ -902,19 +936,63 @@ static size_t PROFILE_WATCH_DYNAMICS_COLLECTION_VIEW_HEIGHT = 200;
     _named_sections_view.layoutMargins = UIEdgeInsetsMake(0, 0, 0, 0);
     
     [_scroll_view addSubview:_content_stack_view];
-    [_content_stack_view addArrangedSubview:_avatar_image_view];
-    [_content_stack_view addArrangedSubview:_username_label];
+    [_content_stack_view addArrangedSubview:_profileHeader];
+    [_content_stack_view addArrangedSubview:nameRow];
+    [_content_stack_view setCustomSpacing:6 afterView:nameRow];
+    [_content_stack_view addArrangedSubview:meta];
     [_content_stack_view addArrangedSubview:_custom_status_label];
     [_content_stack_view addArrangedSubview:_roles_view];
     [_content_stack_view addArrangedSubview:_status_label];
     [_content_stack_view addArrangedSubview:_stats_view];
-    [_content_stack_view addArrangedSubview:_actions_view];
+    if (_actions_view) {
+        [_content_stack_view addArrangedSubview:_actions_view];
+    } else {
+        _action_button = [UIButton buttonWithType:UIButtonTypeSystem];
+        [_action_button setTitle:@"  Редактировать профиль" forState:UIControlStateNormal];
+        [_action_button setImage:[UIImage systemImageNamed:@"pencil"] forState:UIControlStateNormal];
+        _action_button.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+        _action_button.backgroundColor = [AppColorProvider foregroundColor1];
+        _action_button.tintColor = [AppColorProvider textColor];
+        _action_button.layer.cornerRadius = 24;
+        [_action_button addTarget:self action:@selector(editOwnProfile) forControlEvents:UIControlEventTouchUpInside];
+        [_content_stack_view addArrangedSubview:_action_button];
+        [_action_button.heightAnchor constraintEqualToConstant:48].active = YES;
+        [_action_button.widthAnchor constraintEqualToAnchor:_content_stack_view.layoutMarginsGuide.widthAnchor].active = YES;
+    }
+    _shortcuts = [UIStackView new];
+    _shortcuts.distribution = UIStackViewDistributionFillEqually;
+    _shortcuts.spacing = 6;
+    NSArray *titles = @[@"Списки",@"Оценки",@"Динамика"];
+    NSArray *icons = @[@"bookmark.fill",@"star.fill",@"chart.bar.fill"];
+    for (NSInteger i=0;i<3;i++) {
+        UIButton *chip = [UIButton buttonWithType:UIButtonTypeSystem];
+        chip.tag = i;
+        [chip setTitle:[@" " stringByAppendingString:titles[i]] forState:UIControlStateNormal];
+        [chip setImage:[UIImage systemImageNamed:icons[i] withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:12]] forState:UIControlStateNormal];
+        chip.backgroundColor = [AppColorProvider foregroundColor1];
+        chip.tintColor = [AppColorProvider primaryColor];
+        chip.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+        chip.titleLabel.adjustsFontSizeToFitWidth = YES;
+        chip.titleLabel.minimumScaleFactor = .75;
+        chip.layer.cornerRadius = 18;
+        [chip addTarget:self action:@selector(profileShortcut:) forControlEvents:UIControlEventTouchUpInside];
+        [_shortcuts addArrangedSubview:chip];
+    }
+    [_content_stack_view addArrangedSubview:_shortcuts];
+    [_shortcuts.widthAnchor constraintEqualToAnchor:_content_stack_view.layoutMarginsGuide.widthAnchor].active = YES;
+    [_shortcuts.heightAnchor constraintEqualToConstant:36].active = YES;
+    _watchSummary = [UIStackView new];
+    _watchSummary.distribution = UIStackViewDistributionFillEqually;
+    _watchSummary.spacing = 4;
+    _watchSummary.translatesAutoresizingMaskIntoConstraints = NO;
+    [_content_stack_view addArrangedSubview:_watchSummary];
+    [_watchSummary.widthAnchor constraintEqualToAnchor:_content_stack_view.layoutMarginsGuide.widthAnchor].active = YES;
     [_content_stack_view addArrangedSubview:_named_sections_view];
     [_named_sections_view addRelativeNamedSection:_lists_section_view];
     [_named_sections_view addRelativeNamedSection:_watch_dynamics_section_view];
     
     _content_stack_view.translatesAutoresizingMaskIntoConstraints = NO;
-    _avatar_image_view.translatesAutoresizingMaskIntoConstraints = NO;
+    _profileHeader.translatesAutoresizingMaskIntoConstraints = NO;
     _username_label.translatesAutoresizingMaskIntoConstraints = NO;
     _custom_status_label.translatesAutoresizingMaskIntoConstraints = NO;
     _status_label.translatesAutoresizingMaskIntoConstraints = NO;
@@ -929,8 +1007,10 @@ static size_t PROFILE_WATCH_DYNAMICS_COLLECTION_VIEW_HEIGHT = 200;
         [_content_stack_view.widthAnchor constraintEqualToAnchor:_scroll_view.widthAnchor],
         [_content_stack_view.bottomAnchor constraintEqualToAnchor:_scroll_view.bottomAnchor],
         
-        [_avatar_image_view.heightAnchor constraintEqualToConstant:80],
-        [_avatar_image_view.widthAnchor constraintEqualToConstant:80],
+        [_profileHeader.heightAnchor constraintEqualToConstant:212],
+        [_profileHeader.widthAnchor constraintEqualToAnchor:_content_stack_view.widthAnchor],
+        [nameRow.widthAnchor constraintLessThanOrEqualToAnchor:_content_stack_view.layoutMarginsGuide.widthAnchor],
+        [meta.widthAnchor constraintLessThanOrEqualToAnchor:_content_stack_view.layoutMarginsGuide.widthAnchor],
         
         [_roles_view.heightAnchor constraintEqualToConstant:60],
         [_roles_view.widthAnchor constraintEqualToAnchor:_content_stack_view.layoutMarginsGuide.widthAnchor],
@@ -967,13 +1047,58 @@ static size_t PROFILE_WATCH_DYNAMICS_COLLECTION_VIEW_HEIGHT = 200;
     NSURL* avatar_url = [NSURL URLWithString:TO_NSSTRING(_profile->avatar_url)];
     [_avatar_image_view tryLoadImageWithURL:avatar_url];
     _username_label.text = TO_NSSTRING(_profile->username);
+    _profileHeader.online = _profile->is_online;
+    _verifiedIcon.hidden = !_profile->is_verified;
+    _shortcuts.hidden = _profile->is_stats_hidden && !_is_my_profile;
+    _scoreLabel.text = [NSString stringWithFormat:@"  %d  ",_profile->rating_score];
+    _scoreLabel.accessibilityValue = [@(_profile->rating_score) stringValue];
+    _scoreLabel.textColor = _profile->rating_score < 0 ? UIColor.systemRedColor : UIColor.systemGreenColor;
+    _scoreLabel.layer.borderColor = _scoreLabel.textColor.CGColor;
+    NSDate *registration = anix_time_point_to_nsdate(_profile->register_date);
+    _registrationLabel.hidden = registration.timeIntervalSince1970 <= 0;
+    NSDateFormatter *joined = [NSDateFormatter new];
+    joined.locale = [NSLocale localeWithLocaleIdentifier:@"ru_RU"];
+    joined.dateFormat = @"d MMM yyyy";
+    _registrationLabel.text = [@"·  на проекте с " stringByAppendingString:[joined stringFromDate:registration]];
     _custom_status_label.text = TO_NSSTRING(_profile->status);
+    _custom_status_label.hidden = !_custom_status_label.text.length;
+    _status_label.hidden = _profile->is_online;
     if (_profile->is_online) {
         _status_label.text = NSLocalizedString(@"app.profile.status.online.name", "");
     } else {
         _status_label.text = [NSString stringWithFormat:@"%@: %@", NSLocalizedString(@"app.profile.status.offline.start", ""), [NSDateFormatter localizedStringFromDate:anix_time_point_to_nsdate(_profile->last_activity_time) dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterShortStyle]];
     }
     [_stats_view setProfile:_profile];
+    for (UIView *card in _watchSummary.arrangedSubviews) [card removeFromSuperview];
+    _watchSummary.hidden = !_is_my_profile;
+    if (_is_my_profile) {
+        long long minutes = MAX(0LL,(long long)_profile->watched_time.count());
+        NSString *duration = minutes >= 1440 ?
+            [NSString stringWithFormat:@"%lld д %lld ч",minutes/1440,(minutes/60)%24] :
+            [NSString stringWithFormat:@"%lld ч %lld мин",minutes/60,minutes%60];
+        NSString *episodes = [NSNumberFormatter localizedStringFromNumber:@(MAX(0,_profile->watched_episode_count)) numberStyle:NSNumberFormatterDecimalStyle];
+        for (NSArray *pair in @[@[episodes,@"Серий просмотрено"],@[duration,@"Время просмотра"]]) {
+            UILabel *value = [UILabel new];
+            value.text = pair[0];
+            value.textColor = [AppColorProvider textColor];
+            value.font = [UIFont preferredFontForTextStyle:UIFontTextStyleTitle2];
+            value.adjustsFontSizeToFitWidth = YES;
+            value.minimumScaleFactor = .65;
+            UILabel *label = [UILabel new];
+            label.text = pair[1];
+            label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+            label.textColor = [AppColorProvider textSecondaryColor];
+            label.numberOfLines = 0;
+            UIStackView *card = [[UIStackView alloc] initWithArrangedSubviews:@[value,label]];
+            card.axis = UILayoutConstraintAxisVertical;
+            card.backgroundColor = [AppColorProvider foregroundColor1];
+            card.spacing = 4;
+            card.layoutMarginsRelativeArrangement = YES;
+            card.layoutMargins = UIEdgeInsetsMake(12,12,12,12);
+            card.layer.cornerRadius = 14;
+            [_watchSummary addArrangedSubview:card];
+        }
+    }
     
     if (!_profile->roles.empty()) {
         _roles_view.hidden = NO;
@@ -1042,13 +1167,20 @@ static size_t PROFILE_WATCH_DYNAMICS_COLLECTION_VIEW_HEIGHT = 200;
 //        return;
 //    }
     
+    __block anixart::Profile::Ptr loadedProfile;
+    __block BOOL ownProfile = NO;
+    auto requestedID = _profile_id;
     [_api_proxy asyncCall:^BOOL(anixart::Api* api) {
-        auto [profile, is_my_profile] = api->profiles().get_profile(self->_profile_id);
-        self->_profile = std::move(profile);
-        self->_is_my_profile = is_my_profile;
-        return NO;
+        auto result = api->profiles().get_profile(requestedID);
+        loadedProfile = std::get<0>(result);
+        ownProfile = std::get<1>(result);
+        return !loadedProfile;
     } completion:^(BOOL errored) {
-        [self onProfileLoaded:errored];
+        if (!errored && loadedProfile) {
+            self->_profile = loadedProfile;
+            self->_is_my_profile = ownProfile;
+        }
+        [self onProfileLoaded:errored || !loadedProfile];
     }];
 }
 
@@ -1179,6 +1311,26 @@ static size_t PROFILE_WATCH_DYNAMICS_COLLECTION_VIEW_HEIGHT = 200;
     [self.navigationController pushViewController:[[CommentRepliesViewController alloc] initWithReplyToComment:comment] animated:YES];
 }
 
+-(void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    if (_refreshAfterEdit) {
+        _refreshAfterEdit = NO;
+        [self loadProfile];
+    }
+}
+-(void)editOwnProfile {
+    if (!_is_my_profile) return;
+    SettingsProfileViewController *edit = [SettingsProfileViewController new];
+    edit.title = @"Редактировать профиль";
+    _refreshAfterEdit = YES;
+    [self.navigationController pushViewController:edit animated:YES];
+}
+-(void)profileShortcut:(UIButton*)sender {
+    if (sender.tag == 0) { [self onListsShowAllPressed]; return; }
+    if (sender.tag == 1) { [self onVotesShowAllPressed]; return; }
+    CGRect target = [_watch_dynamics_section_view convertRect:_watch_dynamics_section_view.bounds toView:_scroll_view];
+    [_scroll_view scrollRectToVisible:CGRectInset(target,0,-12) animated:YES];
+}
 -(void)onVotesShowAllPressed {
     [self.navigationController pushViewController:[[ReleasesVotesViewController alloc] initWithPages:_api_proxy.api->releases().profile_voted_releases(_profile->id, anixart::Release::ByVoteSort::Descending, 0)] animated:YES];
 }

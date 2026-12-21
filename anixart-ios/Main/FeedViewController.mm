@@ -9,6 +9,9 @@
 @property(nonatomic, strong) NSURL *avatar;
 @property(nonatomic, strong) NSDate *date;
 @property(nonatomic) int64_t channelID;
+@property(nonatomic) NSInteger score;
+@property(nonatomic) NSInteger reposts;
+@property(nonatomic) int64_t articleID;
 @property(nonatomic) BOOL subscribed;
 @property(nonatomic, copy) NSString *body;
 @property(nonatomic, copy) NSArray<NSURL*> *media;
@@ -20,10 +23,165 @@ static NSString *FeedString(const std::string& value) {
     return [NSString stringWithUTF8String:value.c_str()] ?: @"";
 }
 
+@interface AXDiscussion : UITableViewController
+@property(nonatomic) int64_t articleID;
+@property(nonatomic) int64_t parentID;
+@end
+
+@implementation AXDiscussion {
+    NSMutableArray<NSDictionary*> *_rows;
+    NSMutableSet<NSNumber*> *_revealed;
+    UIButton *_footer;
+    BOOL _busy, _done;
+    int32_t _page;
+    NSString *_draft;
+}
+-(void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = self.parentID ? @"Ответы" : @"Комментарии";
+    _rows = [NSMutableArray array];
+    _revealed = [NSMutableSet set];
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 96;
+    self.tableView.backgroundColor = [AppColorProvider backgroundColor];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Написать" style:UIBarButtonItemStylePlain target:self action:@selector(compose)];
+    self.refreshControl = [UIRefreshControl new];
+    [self.refreshControl addTarget:self action:@selector(reloadDiscussion) forControlEvents:UIControlEventValueChanged];
+    _footer = [UIButton buttonWithType:UIButtonTypeSystem];
+    _footer.frame = CGRectMake(0,0,self.view.bounds.size.width,60);
+    [_footer addTarget:self action:@selector(loadNextComments) forControlEvents:UIControlEventTouchUpInside];
+    self.tableView.tableFooterView = _footer;
+    [self reloadDiscussion];
+}
+-(void)reloadDiscussion {
+    if (_busy) { [self.refreshControl endRefreshing]; return; }
+    _page = 0;
+    _done = NO;
+    [self loadNextComments];
+}
+-(void)loadNextComments {
+    if (_busy || _done) return;
+    _busy = YES;
+    self.navigationItem.rightBarButtonItem.enabled = NO;
+    _footer.enabled = NO;
+    [_footer setTitle:@"Загрузка…" forState:UIControlStateNormal];
+    const int32_t page = _page;
+    const auto article = anixart::ArticleID(self.articleID);
+    const int64_t parent = self.parentID;
+    NSMutableArray *incoming = [NSMutableArray array];
+    __block BOOL last = NO;
+    [[LibanixartApi sharedInstance] asyncCall:^BOOL(anixart::Api *api) {
+        using namespace anixart;
+        Pageable<Comment>::UPtr pages;
+        if (parent) pages = api->articles().get_article_comment_replies(CommentID(parent),Comment::Sort::Newest,page);
+        else pages = api->articles().get_article_comments(article,Comment::Sort::Newest,page);
+        if (!pages) return YES;
+        auto list = pages->get();
+        last = list.empty() || pages->is_end();
+        for (auto item : list) {
+            if (!item || item->is_deleted) continue;
+            [incoming addObject:@{@"id":@(static_cast<int64_t>(item->id)),
+                @"author":item->author ? FeedString(item->author->username) : @"Пользователь",
+                @"message":FeedString(item->message),@"spoiler":@(item->is_spoiler),
+                @"count":@(item->reply_count),@"score":@(item->vote_count)}];
+        }
+        return NO;
+    } completion:^(BOOL failed) {
+        self->_busy = NO;
+        self.navigationItem.rightBarButtonItem.enabled = YES;
+        [self.refreshControl endRefreshing];
+        if (!failed) {
+            if (!page) [self->_rows removeAllObjects];
+            NSMutableSet *ids = [NSMutableSet setWithArray:[self->_rows valueForKey:@"id"]];
+            for (NSDictionary *row in incoming) {
+                if ([ids containsObject:row[@"id"]]) continue;
+                [ids addObject:row[@"id"]];
+                [self->_rows addObject:row];
+            }
+            self->_page = page + 1;
+            self->_done = last;
+            [self.tableView reloadData];
+        }
+        self->_footer.enabled = !self->_done;
+        NSString *title = failed ? @"Повторить загрузку" : !self->_done ? @"Показать ещё" : self->_rows.count ? @"" : @"Пока нет комментариев";
+        [self->_footer setTitle:title forState:UIControlStateNormal];
+    }];
+}
+-(NSInteger)tableView:(UITableView*)table numberOfRowsInSection:(NSInteger)section { return _rows.count; }
+-(UITableViewCell*)tableView:(UITableView*)table cellForRowAtIndexPath:(NSIndexPath*)path {
+    NSDictionary *entry = _rows[path.row];
+    UITableViewCell *cell = [table dequeueReusableCellWithIdentifier:@"discussion"];
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"discussion"];
+    cell.backgroundColor = [AppColorProvider foregroundColor1];
+    cell.textLabel.textColor = [AppColorProvider textSecondaryColor];
+    cell.detailTextLabel.textColor = [AppColorProvider textColor];
+    cell.textLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+    cell.detailTextLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    cell.detailTextLabel.numberOfLines = 0;
+    cell.textLabel.numberOfLines = 2;
+    BOOL mask = [entry[@"spoiler"] boolValue] && ![_revealed containsObject:entry[@"id"]];
+    NSString *replies = self.parentID ? @"" : [NSString stringWithFormat:@"  ·  Ответы %@",entry[@"count"]];
+    cell.textLabel.text = [NSString stringWithFormat:@"%@  ·  ★ %@%@",entry[@"author"],entry[@"score"],replies];
+    cell.detailTextLabel.text = mask ? @"Спойлер · Нажмите, чтобы открыть" : entry[@"message"];
+    cell.accessoryType = self.parentID || mask ? UITableViewCellAccessoryNone : UITableViewCellAccessoryDisclosureIndicator;
+    return cell;
+}
+-(void)tableView:(UITableView*)table didSelectRowAtIndexPath:(NSIndexPath*)path {
+    [table deselectRowAtIndexPath:path animated:YES];
+    NSDictionary *entry = _rows[path.row];
+    if ([entry[@"spoiler"] boolValue] && ![_revealed containsObject:entry[@"id"]]) {
+        [_revealed addObject:entry[@"id"]];
+        [table reloadRowsAtIndexPaths:@[path] withRowAnimation:UITableViewRowAnimationFade];
+    } else if (!self.parentID) {
+        AXDiscussion *thread = [[AXDiscussion alloc] initWithStyle:UITableViewStyleInsetGrouped];
+        thread.articleID = self.articleID;
+        thread.parentID = [entry[@"id"] longLongValue];
+        [self.navigationController pushViewController:thread animated:YES];
+    }
+}
+-(void)compose {
+    UIAlertController *editor = [UIAlertController alertControllerWithTitle:self.parentID ? @"Ответить" : @"Комментарий" message:@"Сообщение будет видно другим пользователям." preferredStyle:UIAlertControllerStyleAlert];
+    NSString *draft = _draft;
+    [editor addTextFieldWithConfigurationHandler:^(UITextField *field) { field.placeholder = @"Текст"; field.text = draft; }];
+    UITextField *field = editor.textFields.firstObject;
+    for (NSNumber *spoiler in @[@NO,@YES]) {
+        [editor addAction:[UIAlertAction actionWithTitle:spoiler.boolValue ? @"Отправить как спойлер" : @"Отправить" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            NSString *text = [field.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+            if (text.length) [self sendComment:text spoiler:spoiler.boolValue];
+        }]];
+    }
+    [editor addAction:[UIAlertAction actionWithTitle:@"Отмена" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:editor animated:YES completion:nil];
+}
+-(void)sendComment:(NSString*)text spoiler:(BOOL)spoiler {
+    _busy = YES;
+    _draft = text;
+    self.navigationItem.rightBarButtonItem.enabled = NO;
+    const int64_t parent = self.parentID, article = self.articleID;
+    [[LibanixartApi sharedInstance] asyncCall:^BOOL(anixart::Api *api) {
+        anixart::requests::CommentAddRequest request{};
+        request.message = text.UTF8String;
+        request.is_spoiler = spoiler;
+        if (parent) request.parent_comment_id = anixart::CommentID(parent);
+        return !api->articles().add_article_comments(anixart::ArticleID(article),request);
+    } completion:^(BOOL failed) {
+        self.navigationItem.rightBarButtonItem.enabled = YES;
+        self->_busy = NO;
+        if (!failed) { self->_draft = nil; [self reloadDiscussion]; return; }
+        UIAlertController *error = [UIAlertController alertControllerWithTitle:@"Не удалось подтвердить отправку" message:@"Обновите список перед повторной отправкой. Черновик сохранён до выхода из обсуждения." preferredStyle:UIAlertControllerStyleAlert];
+        [error addAction:[UIAlertAction actionWithTitle:@"Закрыть" style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:error animated:YES completion:nil];
+    }];
+}
+@end
+
 static FeedPost *ReadPost(const anixart::Article::Ptr& article) {
     using namespace anixart;
     if (!article || article->is_deleted) return nil;
     FeedPost *post = [FeedPost new];
+    post.articleID = static_cast<int64_t>(article->id);
+    post.score = article->vote_count;
+    post.reposts = article->repost_count;
     post.author = article->channel ? FeedString(article->channel->title) :
                   article->author ? FeedString(article->author->username) : @"Anixart";
     post.date = anix_time_point_to_nsdate(article->creation_date);
@@ -85,28 +243,47 @@ static LoadableImageView *FeedImage(UIViewContentMode mode) {
 @property(nonatomic, copy) void (^onFollow)(void);
 @property(nonatomic, strong) UILabel *summary;
 @property(nonatomic, strong) LoadableImageView *cover;
+@property(nonatomic, strong) UIButton *comments;
+@property(nonatomic, strong) UILabel *stats;
+@property(nonatomic, copy) void (^openComments)(void);
 @end
 @implementation FeedCell
+-(void)commentsPressed { if (_openComments) _openComments(); }
 -(void)followPressed {
     if (self.onFollow) self.onFollow();
 }
 -(instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString*)identifier {
     self = [super initWithStyle:style reuseIdentifier:identifier];
     if (!self) return nil;
-    self.backgroundColor = [AppColorProvider foregroundColor1];
+    self.backgroundColor = UIColor.clearColor;
+    self.selectionStyle = UITableViewCellSelectionStyleNone;
+    UIView *card = [UIView new];
+    card.backgroundColor = [AppColorProvider backgroundColor];
+    card.layer.cornerRadius = 22;
+    card.layer.cornerCurve = kCACornerCurveContinuous;
+    card.clipsToBounds = YES;
+    card.translatesAutoresizingMaskIntoConstraints = NO;
+    card.layoutMargins = UIEdgeInsetsMake(16,16,6,16);
+    [self.contentView addSubview:card];
+    [NSLayoutConstraint activateConstraints:@[
+        [card.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor],
+        [card.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor],
+        [card.topAnchor constraintEqualToAnchor:self.contentView.topAnchor],
+        [card.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-8]
+    ]];
     _author = [UILabel new];
     _author.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
     _author.textColor = [AppColorProvider textColor];
     _dateLabel = [UILabel new];
     _dateLabel.textColor = [AppColorProvider textSecondaryColor];
-    _dateLabel.font = [UIFont systemFontOfSize:13];
+    _dateLabel.font = [UIFont systemFontOfSize:12];
     _avatar = [LoadableImageView new];
     _avatar.clipsToBounds = YES;
-    _avatar.layer.cornerRadius = 20;
+    _avatar.layer.cornerRadius = 18;
     _avatar.contentMode = UIViewContentModeScaleAspectFill;
     _avatar.backgroundColor = [AppColorProvider foregroundColor2];
-    [_avatar.widthAnchor constraintEqualToConstant:40].active = YES;
-    [_avatar.heightAnchor constraintEqualToConstant:40].active = YES;
+    [_avatar.widthAnchor constraintEqualToConstant:36].active = YES;
+    [_avatar.heightAnchor constraintEqualToConstant:36].active = YES;
     _follow = [UIButton buttonWithType:UIButtonTypeSystem];
     _follow.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
     _follow.contentEdgeInsets = UIEdgeInsetsMake(9,10,9,10);
@@ -120,18 +297,34 @@ static LoadableImageView *FeedImage(UIViewContentMode mode) {
     info.spacing = 3;
     UIStackView *header = [[UIStackView alloc] initWithArrangedSubviews:@[_avatar,info,_follow]];
     header.alignment = UIStackViewAlignmentCenter;
-    header.spacing = 10;
+    header.spacing = 12;
     _summary = [UILabel new];
     _summary.numberOfLines = 5;
     _summary.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
     _summary.adjustsFontForContentSizeCategory = YES;
     _cover = FeedImage(UIViewContentModeScaleAspectFill);
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[header, _summary, _cover]];
+    _comments = [UIButton buttonWithType:UIButtonTypeSystem];
+    [_comments setImage:[UIImage systemImageNamed:@"bubble.left"] forState:UIControlStateNormal];
+    [_comments setTitle:@"  Комментарии" forState:UIControlStateNormal];
+    _comments.tintColor = [AppColorProvider primaryColor];
+    _comments.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+    [_comments addTarget:self action:@selector(commentsPressed) forControlEvents:UIControlEventTouchUpInside];
+    _stats = [UILabel new];
+    _stats.font = [UIFont monospacedDigitSystemFontOfSize:13 weight:UIFontWeightMedium];
+    _stats.textColor = [AppColorProvider textSecondaryColor];
+    _stats.textAlignment = NSTextAlignmentRight;
+    _stats.adjustsFontSizeToFitWidth = YES;
+    _stats.minimumScaleFactor = .75;
+    UIStackView *footer = [[UIStackView alloc] initWithArrangedSubviews:@[_comments,_stats]];
+    footer.spacing = 12;
+    [footer.heightAnchor constraintEqualToConstant:44].active = YES;
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[header, _summary, _cover,footer]];
+    [stack setCustomSpacing:2 afterView:_cover];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 12;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.contentView addSubview:stack];
-    UILayoutGuide *guide = self.contentView.layoutMarginsGuide;
+    [card addSubview:stack];
+    UILayoutGuide *guide = card.layoutMarginsGuide;
     [NSLayoutConstraint activateConstraints:@[
         [stack.topAnchor constraintEqualToAnchor:guide.topAnchor],
         [stack.bottomAnchor constraintEqualToAnchor:guide.bottomAnchor],
@@ -155,9 +348,10 @@ static LoadableImageView *FeedImage(UIViewContentMode mode) {
 -(void)viewDidLoad {
     [super viewDidLoad];
     self.title = NSLocalizedString(@"anixart.feed", @"");
-    self.tableView.backgroundColor = [AppColorProvider backgroundColor];
+    self.tableView.backgroundColor = [AppColorProvider foregroundColor1];
+    self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
     self.tableView.rowHeight = UITableViewAutomaticDimension;
-    self.tableView.estimatedRowHeight = 150;
+    self.tableView.estimatedRowHeight = 285;
     self.posts = [NSMutableArray array];
     self.changing = [NSMutableSet set];
     self.mode = [[UISegmentedControl alloc] initWithItems:@[@"Моя лента",@"Свежее"]];
@@ -244,6 +438,13 @@ static LoadableImageView *FeedImage(UIViewContentMode mode) {
     [cell.follow setTitle:post.subscribed ? @"Подписан" : @"Подписаться" forState:UIControlStateNormal];
     __weak FeedViewController *weakSelf = self;
     cell.onFollow = ^{ [weakSelf confirmFollow:post]; };
+    cell.stats.text = [NSString stringWithFormat:@"↪  %ld     ★  %ld",(long)post.reposts,(long)post.score];
+    cell.stats.accessibilityLabel = [NSString stringWithFormat:@"Репосты %ld, оценка %ld",(long)post.reposts,(long)post.score];
+    cell.openComments = ^{
+        AXDiscussion *thread = [[AXDiscussion alloc] initWithStyle:UITableViewStyleInsetGrouped];
+        thread.articleID = post.articleID;
+        [weakSelf.navigationController pushViewController:thread animated:YES];
+    };
     cell.summary.text = post.body;
     cell.summary.hidden = !post.body.length;
     cell.cover.hidden = !post.media.count;
@@ -311,6 +512,17 @@ static LoadableImageView *FeedImage(UIViewContentMode mode) {
         [stack addArrangedSubview:image];
         [image tryLoadImageWithURL:url];
     }
+    __weak UIViewController *weakReader = reader;
+    int64_t articleID = post.articleID;
+    UIAction *open = [UIAction actionWithTitle:@"Комментарии" image:[UIImage systemImageNamed:@"bubble.left.and.bubble.right"] identifier:nil handler:^(__kindof UIAction *action) {
+        AXDiscussion *comments = [[AXDiscussion alloc] initWithStyle:UITableViewStyleInsetGrouped];
+        comments.articleID = articleID;
+        [weakReader.navigationController pushViewController:comments animated:YES];
+    }];
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem primaryAction:open];
+    [button.heightAnchor constraintGreaterThanOrEqualToConstant:48].active = YES;
+    [stack addArrangedSubview:button];
+    reader.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithPrimaryAction:open];
     reader.view = scroll;
     [self.navigationController pushViewController:reader animated:YES];
 }
