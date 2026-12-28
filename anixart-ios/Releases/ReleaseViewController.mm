@@ -456,6 +456,7 @@ static std::vector<anixart::Release::Ptr> AXFranchise(const anixart::Release::Pt
 @property(nonatomic, retain) ReleaseVideoBlocksView* video_blocks_view;
 @property(nonatomic, retain) ReleasePreviewsView* previews_view;
 @property(nonatomic, retain) ReleaseRelatedTableViewController* related_view_controller;
+@property(nonatomic, strong) ReleasesCollectionViewController *suggestions;
 @property(nonatomic, retain) CommentsTableViewController* comments_view_controller;
 
 @property(nonatomic, retain) UIRefreshControl* refresh_control;
