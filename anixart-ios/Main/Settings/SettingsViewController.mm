@@ -65,6 +65,9 @@
 }
 -(void)imageDiagnostics {
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Загрузка изображений" message:[LoadableImageView diagnostics] preferredStyle:UIAlertControllerStyleAlert];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Повторить неудачные загрузки" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [LoadableImageView retryFailedImages];
+    }]];
     [sheet addAction:[UIAlertAction actionWithTitle:@"Очистить кэш" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
         [LoadableImageView clearImageCache];
     }]];
@@ -201,12 +204,13 @@
         if (index.row == 2) [self onAppearanceSelected];
         if (index.row == 3) [self imageDiagnostics];
     } else if (index.section == 2 && index.row == 1) {
-        UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Сервер постеров" message:@"Автоматический режим пробует статический сервер, затем исходный. Для проверки обнови список." preferredStyle:UIAlertControllerStyleAlert];
+        UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Сервер постеров" message:@"Если постер не открылся, автоматический режим попробует второй сервер. На три минуты приоритет получит сработавший адрес." preferredStyle:UIAlertControllerStyleAlert];
         NSArray *names = @[@"Автоматически",@"Исходный сервер",@"static.anixart.tv"];
         for (NSInteger i=0;i<3;i++) {
             [sheet addAction:[UIAlertAction actionWithTitle:names[i] style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
                 [NSUserDefaults.standardUserDefaults setInteger:i forKey:@"images.posterMode"];
                 [LoadableImageView clearImageCache];
+                [LoadableImageView retryFailedImages];
                 [table reloadData];
             }]];
         }

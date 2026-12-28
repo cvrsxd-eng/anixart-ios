@@ -44,10 +44,33 @@
 -(void)setup {
     _image_view = [LoadableImageView new];
     _image_view.clipsToBounds = YES;
-    _image_view.layer.cornerRadius = 7;
+    _image_view.layer.cornerRadius = 10;
+    _image_view.contentMode = UIViewContentModeScaleAspectFill;
+    self.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    self.backgroundColor = [AppColorProvider backgroundColor];
+    UIView *rail = [UIView new];
+    rail.backgroundColor = [AppColorProvider foregroundColor2];
+    rail.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:rail];
+    UIView *dot = [UIView new];
+    dot.backgroundColor = [AppColorProvider primaryColor];
+    dot.layer.cornerRadius = 4;
+    dot.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:dot];
+    [NSLayoutConstraint activateConstraints:@[
+        [rail.widthAnchor constraintEqualToConstant:2],
+        [rail.centerXAnchor constraintEqualToAnchor:self.layoutMarginsGuide.leadingAnchor constant:4],
+        [rail.topAnchor constraintEqualToAnchor:self.topAnchor],
+        [rail.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+        [dot.centerXAnchor constraintEqualToAnchor:rail.centerXAnchor],
+        [dot.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+        [dot.widthAnchor constraintEqualToConstant:8],
+        [dot.heightAnchor constraintEqualToConstant:8]
+    ]];
     
     _title_label = [UILabel new];
     _title_label.numberOfLines = 2;
+    _title_label.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
     
     _year_label = [UILabel new];
     
@@ -57,6 +80,11 @@
     
     _category_label = [UILabel new];
     
+    for (UILabel *label in @[_category_label,_year_label,_rating_label]) {
+        label.font = [UIFont systemFontOfSize:13];
+        label.adjustsFontSizeToFitWidth = YES;
+        label.minimumScaleFactor = .8;
+    }
     [self addSubview:_image_view];
     [self addSubview:_title_label];
     [self addSubview:_year_label];
@@ -72,13 +100,13 @@
     _category_label.translatesAutoresizingMaskIntoConstraints = NO;
     [NSLayoutConstraint activateConstraints:@[
         [_image_view.topAnchor constraintEqualToAnchor:self.layoutMarginsGuide.topAnchor],
-        [_image_view.leadingAnchor constraintEqualToAnchor:self.layoutMarginsGuide.leadingAnchor],
+        [_image_view.leadingAnchor constraintEqualToAnchor:self.layoutMarginsGuide.leadingAnchor constant:20],
         [_image_view.heightAnchor constraintEqualToAnchor:self.layoutMarginsGuide.heightAnchor],
         [_image_view.widthAnchor constraintEqualToAnchor:self.layoutMarginsGuide.heightAnchor multiplier:(10. / 16)],
         
         [_title_label.topAnchor constraintEqualToAnchor:self.layoutMarginsGuide.topAnchor],
         [_title_label.leadingAnchor constraintEqualToAnchor:_image_view.trailingAnchor constant:10],
-        [_title_label.trailingAnchor constraintEqualToAnchor:self.layoutMarginsGuide.trailingAnchor],
+        [_title_label.trailingAnchor constraintEqualToAnchor:self.layoutMarginsGuide.trailingAnchor constant:-22],
         
         [_year_label.topAnchor constraintEqualToAnchor:_title_label.bottomAnchor constant:8],
         [_year_label.leadingAnchor constraintEqualToAnchor:_title_label.leadingAnchor],
@@ -93,7 +121,7 @@
 
         [_category_label.topAnchor constraintEqualToAnchor:_rating_label.topAnchor],
         [_category_label.leadingAnchor constraintEqualToAnchor:_star_image_view.trailingAnchor constant:8],
-        [_category_label.trailingAnchor constraintEqualToAnchor:self.layoutMarginsGuide.trailingAnchor]
+        [_category_label.trailingAnchor constraintEqualToAnchor:_title_label.trailingAnchor]
     ]];
 }
 
@@ -116,7 +144,8 @@
     _year_label.text = year;
 }
 -(void)setRating:(NSString*)rating {
-    _rating_label.text = rating;
+    _star_image_view.hidden = rating.doubleValue <= 0;
+    _rating_label.text = _star_image_view.hidden ? @"" : rating;
 }
 -(void)setCategory:(NSString*)category {
     _category_label.text = category;

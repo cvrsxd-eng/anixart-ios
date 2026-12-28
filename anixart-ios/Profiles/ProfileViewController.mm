@@ -1245,7 +1245,11 @@ static size_t PROFILE_WATCH_DYNAMICS_COLLECTION_VIEW_HEIGHT = 200;
 }
 
 -(void)didVideosPressedForProfileStatsBlockView:(ProfileStatsBlockView *)profile_stats_block_view {
-    // TODO
+    if (!_profile) return;
+    AXClipList *clips = [AXClipList new];
+    clips.title = @"Видео профиля";
+    clips.profileID = static_cast<int64_t>(_profile->id);
+    [self.navigationController pushViewController:clips animated:YES];
 }
 
 -(void)didAcceptFriendRequestPressedForProfileActionsView:(ProfileActionsView *)profile_actions_view {

@@ -1,5 +1,5 @@
 #import "TypeSelectViewController.h"
-#import "SourceSelectViewController.h"
+#import "EpisodeSelectViewController.h"
 #import "PlaybackChoices.h"
 #import "PlayerViewController.h"
 #import "AppColor.h"
@@ -111,6 +111,8 @@ UIView *AXPlaybackTitle(NSString *title, NSString *context) {
     self.separatorInset = UIEdgeInsetsMake(0,voice ? 80 : 16,0,16);
     _name.accessibilityLabel = active ? [@"Выбрано · " stringByAppendingString:name] : name;
     _detail.font = [UIFont systemFontOfSize:episode ? 12 : 13];
+    _detail.adjustsFontSizeToFitWidth = episode;
+    _detail.minimumScaleFactor = .75;
     [self setNeedsLayout];
 }
 -(void)layoutSubviews {
@@ -292,7 +294,7 @@ UIView *AXPlaybackTitle(NSString *title, NSString *context) {
     self.pick = ^(NSDictionary *entry) {
         TypeSelectViewController *vc = owner;
         if (!vc) return;
-        SourceSelectViewController *next = [[SourceSelectViewController alloc] initWithReleaseID:vc->_rid typeID:anixart::EpisodeTypeID([entry[@"id"] longLongValue]) typeName:entry[@"name"]];
+        EpisodeSelectViewController *next = [[EpisodeSelectViewController alloc] initWithReleaseID:vc->_rid typeID:anixart::EpisodeTypeID([entry[@"id"] longLongValue]) typeName:entry[@"name"] sourceID:anixart::EpisodeSourceID(0) sourceName:@""];
         next.releaseTitle = vc.releaseTitle;
         [vc.navigationController pushViewController:next animated:YES];
     };

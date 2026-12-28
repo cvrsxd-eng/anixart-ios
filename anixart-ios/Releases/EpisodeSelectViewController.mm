@@ -7,7 +7,10 @@
 #include <algorithm>
 
 @interface EpisodeSelectViewController () <LoadableViewDelegate, UISearchResultsUpdating> {
-    BOOL _appeared, _reverse;
+    BOOL _reverse;
+    UIButton *_sourceButton;
+    NSArray<NSDictionary*> *_sources;
+    NSNumber *_lastPreferred;
     UISegmentedControl *_filter;
     anixart::ReleaseID _releaseID;
     anixart::EpisodeTypeID _typeID;
@@ -55,24 +58,27 @@
     _table.delegate = self;
     _table.rowHeight = 60;
     _table.separatorStyle = UITableViewCellSeparatorStyleNone;
-    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0,0,320,112)];
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0,0,320,128)];
     UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(16,6,288,34)];
     title.text = _voice;
     title.textColor = [AppColorProvider textColor];
     title.font = [UIFont systemFontOfSize:27 weight:UIFontWeightBold];
-    UILabel *source = [[UILabel alloc] initWithFrame:CGRectMake(16,40,288,18)];
-    source.text = _source;
-    source.textColor = [AppColorProvider textSecondaryColor];
-    source.font = [UIFont systemFontOfSize:14];
+    _sourceButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    _sourceButton.frame = CGRectMake(16,39,288,44);
+    _sourceButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+    _sourceButton.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+    _sourceButton.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    _sourceButton.showsMenuAsPrimaryAction = YES;
+    [_sourceButton setTitleColor:[AppColorProvider primaryColor] forState:UIControlStateNormal];
     _filter = [[UISegmentedControl alloc] initWithItems:@[@"Все",@"Не смотрел",@"Смотрел",@"Филлеры"]];
     _filter.apportionsSegmentWidthsByContent = YES;
     _filter.selectedSegmentIndex = 0;
-    _filter.frame = CGRectMake(16,70,288,32);
+    _filter.frame = CGRectMake(16,84,288,32);
     _filter.backgroundColor = [AppColorProvider foregroundColor1];
     _filter.selectedSegmentTintColor = [AppColorProvider selectionSurface];
     [_filter setTitleTextAttributes:@{NSForegroundColorAttributeName:[AppColorProvider textColor],NSFontAttributeName:[UIFont systemFontOfSize:12 weight:UIFontWeightMedium]} forState:UIControlStateNormal];
     [_filter addTarget:self action:@selector(refreshRows) forControlEvents:UIControlEventValueChanged];
-    for (UIView *part in @[title,source,_filter]) {
+    for (UIView *part in @[title,_sourceButton,_filter]) {
         part.autoresizingMask = UIViewAutoresizingFlexibleWidth;
         [header addSubview:part];
     }
@@ -98,25 +104,88 @@
         [_loading.widthAnchor constraintEqualToAnchor:safe.widthAnchor multiplier:.9],
         [_loading.heightAnchor constraintEqualToConstant:160]
     ]];
-    [self loadEpisodes];
+    [self loadSources];
 }
--(void)viewWillDisappear:(BOOL)animated {
-    _appeared = NO;
-    [super viewWillDisappear:animated];
-}
-
 -(void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
-    _appeared = YES;
+    NSNumber *latest = [PlayerViewController preferredSourceFor:_releaseID voice:_typeID];
+    if (latest && ![latest isEqual:_lastPreferred] && !_requesting) {
+        _lastPreferred = latest;
+        for (NSDictionary *entry in _sources) {
+            if ([latest isEqual:entry[@"id"]] && static_cast<int64_t>(_sourceID) != latest.longLongValue) {
+                [self selectSource:entry];
+                return;
+            }
+        }
+    }
     [self refreshRows];
-    [self continueIfNeeded];
 }
--(void)didReloadForLoadableView:(LoadableView*)view { [self loadEpisodes]; }
+-(void)didReloadForLoadableView:(LoadableView*)view {
+    if (_sources.count) [self loadEpisodes]; else [self loadSources];
+}
+-(void)loadSources {
+    _lastPreferred = [PlayerViewController preferredSourceFor:_releaseID voice:_typeID];
+    _requesting = YES;
+    _loading.hidden = NO;
+    [_loading startLoading];
+    NSMutableArray *rows = [NSMutableArray array];
+    auto rid = _releaseID;
+    auto tid = _typeID;
+    [[LibanixartApi sharedInstance] asyncCall:^BOOL(anixart::Api *api) {
+        for (auto item : api->episodes().get_release_sources(rid,tid))
+            if (item) [rows addObject:AXSourceEntry(item)];
+        return NO;
+    } completion:^(BOOL failed) {
+        self->_requesting = NO;
+        if (failed || !rows.count) {
+            [self->_loading endLoadingWithErrored:failed];
+            self->_loading.hidden = !failed;
+            if (!failed) {
+                self->_empty.text = @"Нет доступных источников";
+                self->_table.backgroundView = self->_empty;
+            }
+            return;
+        }
+        self->_sources = [rows copy];
+        NSNumber *preferred = self->_source.length ? @(static_cast<int64_t>(self->_sourceID)) : self->_lastPreferred;
+        NSDictionary *best = rows.firstObject;
+        for (NSDictionary *entry in rows) {
+            if ([preferred isEqual:entry[@"id"]]) { best = entry; break; }
+            if ([entry[@"count"] integerValue] > [best[@"count"] integerValue]) best = entry;
+        }
+        [self selectSource:best];
+    }];
+}
+-(void)selectSource:(NSDictionary*)selected {
+    if (_requesting) return;
+    _sourceID = anixart::EpisodeSourceID([selected[@"id"] longLongValue]);
+    _source = selected[@"name"];
+    NSString *label = _sources.count > 1 ? [NSString stringWithFormat:@"Источник · %@  ⌄",_source] : _source;
+    [_sourceButton setTitle:label forState:UIControlStateNormal];
+    _sourceButton.userInteractionEnabled = _sources.count > 1;
+    NSMutableArray *actions = [NSMutableArray array];
+    __weak EpisodeSelectViewController *owner = self;
+    for (NSDictionary *entry in _sources) {
+        NSString *name = [NSString stringWithFormat:@"%@ · %@",entry[@"name"],entry[@"detail"]];
+        UIAction *a = [UIAction actionWithTitle:name image:nil identifier:nil handler:^(UIAction *action) {
+            if (action.state != UIMenuElementStateOn) [owner selectSource:entry];
+        }];
+        if ([entry[@"id"] isEqual:selected[@"id"]]) a.state = UIMenuElementStateOn;
+        [actions addObject:a];
+    }
+    _sourceButton.menu = [UIMenu menuWithTitle:@"Источник" children:actions];
+    _episodes.clear();
+    _visible.clear();
+    _table.backgroundView = nil;
+    [_table reloadData];
+    [self loadEpisodes];
+}
 -(void)loadEpisodes {
     if (_requesting) return;
     _requesting = YES;
     _loading.hidden = NO;
     [_loading startLoading];
+    _sourceButton.enabled = NO;
     __block std::vector<anixart::Episode::Ptr> results;
     [[LibanixartApi sharedInstance] asyncCall:^BOOL(anixart::Api *api) {
         results = api->episodes().get_release_episodes(self->_releaseID,self->_typeID,self->_sourceID,anixart::Episode::Sort::FromLeast);
@@ -124,28 +193,13 @@
         return NO;
     } completion:^(BOOL failed) {
         self->_requesting = NO;
+        self->_sourceButton.enabled = YES;
         [self->_loading endLoadingWithErrored:failed];
         self->_loading.hidden = !failed;
         if (failed) return;
         self->_episodes = std::move(results);
         [self updateSearchResultsForSearchController:self->_search];
-        [self continueIfNeeded];
     }];
-}
--(void)continueIfNeeded {
-    if (!self.initialPosition || _requesting || !self.view.window || self.presentedViewController ||
-        self.navigationController.topViewController != self || !_loading.hidden) return;
-    if (!_appeared) return;
-    int position = self.initialPosition.intValue;
-    self.initialPosition = nil;
-    for (size_t i=0;i<_episodes.size();++i) {
-        if (_episodes[i]->position != position) continue;
-        auto found = std::find(_visible.begin(),_visible.end(),i);
-        if (found != _visible.end()) [_table scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:(found-_visible.begin()) inSection:0] atScrollPosition:UITableViewScrollPositionMiddle animated:NO];
-        [self playIndex:i];
-        return;
-    }
-    self.navigationItem.prompt = @"Сохранённая серия недоступна";
 }
 -(NSString*)nameAt:(size_t)index {
     NSString *name = TO_NSSTRING(_episodes[index]->name);
@@ -163,7 +217,7 @@
         if (!query.length || [[self nameAt:i] localizedCaseInsensitiveContainsString:query]) _visible.push_back(i);
     }
     if (_reverse) std::reverse(_visible.begin(),_visible.end());
-    _empty.text = _episodes.empty() ? @"Серий пока нет" : @"Серия не найдена";
+    _empty.text = !_sources.count ? @"Нет доступных источников" : _episodes.empty() ? @"Серий пока нет" : @"Серия не найдена";
     _table.backgroundView = _visible.empty() && _loading.hidden ? _empty : nil;
     [_table reloadData];
 }
@@ -173,8 +227,7 @@
     size_t i = _visible[path.row];
     auto ep = _episodes[i];
     double time = [PlayerViewController progressForRelease:_releaseID source:_sourceID position:ep->position];
-    NSString *detail = time > 0 ? [@"Продолжить с " stringByAppendingString:[PlayerViewController timeString:time]] :
-        (ep->is_watched ? @"Просмотрено" : @"Смотреть");
+    NSString *detail = [PlayerViewController episodeProgress:_releaseID source:_sourceID position:ep->position watched:ep->is_watched];
     [cell configure:@{@"name":[self nameAt:i],@"detail":detail,@"watched":@(ep->is_watched),@"filler":@(ep->is_filler)} active:time > 0];
     __weak EpisodeSelectViewController *owner = self;
     UIAction *toggle = [UIAction actionWithTitle:ep->is_watched ? @"Снять отметку" : @"Отметить просмотренной"
@@ -218,10 +271,11 @@
     NSNumber *key = @(ep->position);
     if ([_pending containsObject:key]) return;
     BOOL watched = !ep->is_watched;
+    auto sourceID = _sourceID;
     [self->_pending addObject:key];
     [[LibanixartApi sharedInstance] asyncCall:^BOOL(anixart::Api *api) {
-        if (watched) api->episodes().add_watched_episode(self->_releaseID,self->_sourceID,ep->position);
-        else api->episodes().remove_watched_episode(self->_releaseID,self->_sourceID,ep->position);
+        if (watched) api->episodes().add_watched_episode(self->_releaseID,sourceID,ep->position);
+        else api->episodes().remove_watched_episode(self->_releaseID,sourceID,ep->position);
         return NO;
     } completion:^(BOOL failed) {
         [self->_pending removeObject:key];

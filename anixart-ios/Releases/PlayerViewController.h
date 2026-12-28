@@ -13,6 +13,8 @@
                          index:(NSInteger)index;
 +(NSDictionary*)lastSession:(anixart::ReleaseID)releaseID;
 +(double)progressForRelease:(anixart::ReleaseID)releaseID source:(anixart::EpisodeSourceID)sourceID position:(int32_t)position;
++(NSNumber*)preferredSourceFor:(anixart::ReleaseID)releaseID voice:(anixart::EpisodeTypeID)voice;
++(NSString*)episodeProgress:(anixart::ReleaseID)releaseID source:(anixart::EpisodeSourceID)source position:(int32_t)position watched:(BOOL)watched;
 +(NSString*)timeString:(double)seconds;
 @end
 

@@ -23,7 +23,43 @@
 -(void)setCount:(NSInteger)count;
 @end
 
+@interface AXListArc : UIView
+@property(nonatomic,copy) NSArray<NSNumber*> *counts;
+@end
+@implementation AXListArc
+-(void)drawRect:(CGRect)rect {
+    NSArray *colors = @[UIColor.systemGreenColor,UIColor.systemPurpleColor,UIColor.systemIndigoColor,
+                        UIColor.systemOrangeColor,UIColor.systemRedColor];
+    NSInteger total = 0;
+    for (NSNumber *n in _counts) total += n.integerValue;
+    CGFloat radius = MIN(CGRectGetWidth(self.bounds)/2-12, CGRectGetHeight(self.bounds)-19);
+    if (radius < 1) return;
+    CGPoint center = CGPointMake(CGRectGetMidX(self.bounds),CGRectGetHeight(self.bounds)-9);
+    CGFloat angle = M_PI;
+    for (NSUInteger i=0;i<colors.count && total>0;i++) {
+        CGFloat span = M_PI*_counts[i].doubleValue/total;
+        if (span <= 0) continue;
+        CGFloat gap = MIN(span*.23,2/radius);
+        UIBezierPath *path = [UIBezierPath bezierPathWithArcCenter:center radius:radius startAngle:angle+gap endAngle:angle+span-gap clockwise:YES];
+        path.lineWidth = 14;
+        [colors[i] setStroke];
+        [path stroke];
+        angle += span;
+    }
+    NSString *number = [NSNumberFormatter localizedStringFromNumber:@(total) numberStyle:NSNumberFormatterDecimalStyle];
+    NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
+    style.alignment = NSTextAlignmentCenter;
+    [number drawInRect:CGRectMake(0,center.y-58,self.bounds.size.width,34)
+        withAttributes:@{NSFontAttributeName:[UIFont boldSystemFontOfSize:27],NSForegroundColorAttributeName:[AppColorProvider textColor],NSParagraphStyleAttributeName:style}];
+    [@"Всего в списках" drawInRect:CGRectMake(0,center.y-23,self.bounds.size.width,20)
+        withAttributes:@{NSFontAttributeName:[UIFont systemFontOfSize:13],NSForegroundColorAttributeName:[AppColorProvider textSecondaryColor],NSParagraphStyleAttributeName:style}];
+}
+@end
+
 @interface ProfileListsView () {
+    AXListArc *_arc;
+    NSLayoutConstraint *_indicatorHeight;
+    BOOL _profileMode;
     int32_t _watching_count;
     int32_t _plan_count;
     int32_t _watched_count;
@@ -204,6 +240,15 @@
 
 -(void)setup {
     _total_indicator_view = [UIView new];
+    _indicatorHeight = [_total_indicator_view.heightAnchor constraintEqualToConstant:20];
+    _arc = [AXListArc new];
+    _arc.opaque = NO;
+    _arc.backgroundColor = UIColor.clearColor;
+    _arc.contentMode = UIViewContentModeRedraw;
+    _arc.hidden = YES;
+    _arc.isAccessibilityElement = YES;
+    [self addSubview:_arc];
+    _arc.translatesAutoresizingMaskIntoConstraints = NO;
     _total_indicator_view.layer.cornerRadius = 5;
     _total_indicator_view.clipsToBounds = YES;
     
@@ -247,7 +292,11 @@
         [_total_indicator_view.topAnchor constraintEqualToAnchor:self.layoutMarginsGuide.topAnchor],
         [_total_indicator_view.leadingAnchor constraintEqualToAnchor:self.layoutMarginsGuide.leadingAnchor constant:5],
         [_total_indicator_view.trailingAnchor constraintEqualToAnchor:self.layoutMarginsGuide.trailingAnchor constant:-5],
-        [_total_indicator_view.heightAnchor constraintEqualToConstant:20],
+        _indicatorHeight,
+        [_arc.leadingAnchor constraintEqualToAnchor:_total_indicator_view.leadingAnchor],
+        [_arc.trailingAnchor constraintEqualToAnchor:_total_indicator_view.trailingAnchor],
+        [_arc.topAnchor constraintEqualToAnchor:_total_indicator_view.topAnchor],
+        [_arc.bottomAnchor constraintEqualToAnchor:_total_indicator_view.bottomAnchor],
         
         [_watching_indicator_view.topAnchor constraintEqualToAnchor:_total_indicator_view.topAnchor],
         [_watching_indicator_view.leadingAnchor constraintEqualToAnchor:_total_indicator_view.leadingAnchor],
@@ -316,7 +365,14 @@
     if (_indicator_constraints) {
         [NSLayoutConstraint deactivateConstraints:_indicator_constraints];
     }
-    _total_indicator_view.hidden = total_lists_count <= 0;
+    _total_indicator_view.hidden = _profileMode || total_lists_count <= 0;
+    _arc.hidden = !_profileMode;
+    _indicatorHeight.constant = _profileMode ? 132 : 20;
+    if (_profileMode) {
+        _arc.counts = @[@(_watching_count),@(_plan_count),@(_watched_count),@(_holdon_count),@(_dropped_count)];
+        _arc.accessibilityLabel = [NSString stringWithFormat:@"Всего в списках · %.0f",total_lists_count];
+        [_arc setNeedsDisplay];
+    }
     if (total_lists_count > 0) {
         _indicator_constraints = @[
             [_watching_indicator_view.widthAnchor constraintEqualToAnchor:_total_indicator_view.widthAnchor multiplier:(_watching_count / total_lists_count)],
@@ -336,6 +392,7 @@
 }
 
 -(void)setFromRelease:(anixart::Release::Ptr)release {
+    _profileMode = NO;
     _watching_count = release->watching_count;
     _plan_count = release->plan_count;
     _watched_count = release->watched_count;
@@ -348,6 +405,7 @@
 }
 
 -(void)setFromProfile:(anixart::Profile::Ptr)profile {
+    _profileMode = YES;
     _watching_count = profile->watching_count;
     _plan_count = profile->plan_count;
     _watched_count = profile->watched_count;
@@ -360,6 +418,7 @@
 }
 
 -(void)setFromCollectionGetInfo:(anixart::CollectionGetInfo::Ptr)collection_get_info {
+    _profileMode = NO;
     _watching_count = collection_get_info->watching_count;
     _plan_count = collection_get_info->plan_count;
     _watched_count = collection_get_info->watched_count;

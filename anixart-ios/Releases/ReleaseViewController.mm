@@ -12,8 +12,6 @@
 #import "AppDataController.h"
 #import "StringCvt.h"
 #import "TypeSelectViewController.h"
-#import "PlayerViewController.h"
-#import "EpisodeSelectViewController.h"
 #import "LoadableView.h"
 #import "TimeCvt.h"
 #import "DynamicTableView.h"
@@ -25,6 +23,212 @@
 #import "NamedSectionView.h"
 #import "ReleaseRelatedTableViewController.h"
 #import "ReleasesViewController.h"
+
+#import <AVKit/AVKit.h>
+#include <algorithm>
+#import "CollectionsCollectionViewController.h"
+#import "ReleasesCollectionViewController.h"
+
+static void AXOpenClip(UIViewController *owner, NSURL *url) {
+    if (!url.host.length || ![url.scheme.lowercaseString isEqual:@"https"] || url.user || url.password) {
+        owner.navigationItem.prompt = @"Нет доступной HTTPS-ссылки на видео";
+        return;
+    }
+    owner.navigationItem.prompt = nil;
+    if ([@[@"m3u8",@"mov",@"mp4",@"m4v"] containsObject:url.pathExtension.lowercaseString]) {
+        AVPlayerViewController *player = [AVPlayerViewController new];
+        player.player = [AVPlayer playerWithURL:url];
+        [owner presentViewController:player animated:YES completion:^{ [player.player play]; }];
+    } else {
+        [UIApplication.sharedApplication openURL:url options:@{} completionHandler:^(BOOL success) {
+            if (!success) owner.navigationItem.prompt = @"Не удалось открыть ссылку";
+        }];
+    }
+}
+
+@interface AXClipCell : UITableViewCell
+@property(nonatomic,strong) LoadableImageView *cover;
+@end
+@implementation AXClipCell
+-(instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString*)key {
+    self = [super initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:key];
+    if (!self) return nil;
+    _cover = [LoadableImageView new];
+    _cover.contentMode = UIViewContentModeScaleAspectFill;
+    _cover.clipsToBounds = YES;
+    _cover.layer.cornerRadius = 12;
+    _cover.backgroundColor = [AppColorProvider foregroundColor1];
+    [self.contentView addSubview:_cover];
+    self.backgroundColor = [AppColorProvider backgroundColor];
+    self.textLabel.numberOfLines = 2;
+    self.textLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    self.textLabel.textColor = [AppColorProvider textColor];
+    self.detailTextLabel.textColor = [AppColorProvider textSecondaryColor];
+    return self;
+}
+-(void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat width = self.contentView.bounds.size.width;
+    CGFloat poster = MIN(138,floor(width*.34));
+    _cover.frame = CGRectMake(16,46-poster*9/32,poster,poster*9/16);
+    self.textLabel.frame = CGRectMake(poster+28,14,width-poster-44,40);
+    self.detailTextLabel.frame = CGRectMake(poster+28,56,width-poster-44,20);
+}
+@end
+
+@implementation AXClipList {
+    NSMutableArray<NSDictionary*> *_videos;
+    UIButton *_footer;
+    BOOL _busy;
+    int _page;
+}
+-(void)viewDidLoad {
+    [super viewDidLoad];
+    self.tableView.backgroundColor = [AppColorProvider backgroundColor];
+    self.tableView.rowHeight = 92;
+    self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
+    _videos = [NSMutableArray array];
+    _footer = [UIButton buttonWithType:UIButtonTypeSystem];
+    _footer.frame = CGRectMake(0,0,320,56);
+    [_footer addTarget:self action:@selector(loadClips) forControlEvents:UIControlEventTouchUpInside];
+    self.tableView.tableFooterView = _footer;
+    [self loadClips];
+}
+-(void)loadClips {
+    if (_busy) return;
+    _busy = YES;
+    [_footer setTitle:@"Загрузка…" forState:UIControlStateNormal];
+    const int page = _page;
+    const auto rid = self.releaseID;
+    const auto profile = self.profileID;
+    const auto category = self.categoryID;
+    __block BOOL last = NO;
+    NSMutableArray *rows = [NSMutableArray array];
+    [[LibanixartApi sharedInstance] asyncCall:^BOOL(anixart::Api *api) {
+        using namespace anixart;
+        std::vector<ReleaseVideo::Ptr> list;
+        if (category > 0) {
+            for (auto block : api->releases().release_video_main(ReleaseID(rid)))
+                if (block && block->category && static_cast<int64_t>(block->category->id) == category) list = block->videos;
+            last = YES;
+        } else {
+            Pageable<ReleaseVideo>::UPtr pages;
+            if (profile) pages = api->releases().profile_release_videos(ProfileID(profile),page);
+            else pages = api->releases().release_videos(ReleaseID(rid),page);
+            if (!pages) return YES;
+            auto entries = pages->get();
+            for (auto clip : entries) list.push_back(clip);
+            last = pages->is_end() || list.empty();
+        }
+        for (auto clip : list) {
+            if (!clip) continue;
+            NSString *url = TO_NSSTRING(clip->url);
+            if (![url.lowercaseString hasPrefix:@"https://"]) url = TO_NSSTRING(clip->player_url);
+            [rows addObject:@{@"title":TO_NSSTRING(clip->title) ?: @"Видео", @"image":TO_NSSTRING(clip->image_url) ?: @"",
+                @"url":url ?: @"", @"category":clip->category ? (TO_NSSTRING(clip->category->name) ?: @"Видео") : @"Видео"}];
+        }
+        return NO;
+    } completion:^(BOOL failed) {
+        self->_busy = NO;
+        if (!failed) {
+            self->_page++;
+            [self->_videos addObjectsFromArray:rows];
+            [self.tableView reloadData];
+        }
+        if (!failed && last && self->_videos.count) self.tableView.tableFooterView = nil;
+        else {
+            self->_footer.enabled = failed || !last;
+            [self->_footer setTitle:failed ? @"Повторить загрузку" : last ? @"Нет доступных видео" : @"Показать ещё" forState:UIControlStateNormal];
+        }
+    }];
+}
+-(NSInteger)tableView:(UITableView*)table numberOfRowsInSection:(NSInteger)section { return _videos.count; }
+-(UITableViewCell*)tableView:(UITableView*)table cellForRowAtIndexPath:(NSIndexPath*)index {
+    AXClipCell *cell = [table dequeueReusableCellWithIdentifier:@"clip"];
+    if (!cell) cell = [[AXClipCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"clip"];
+    NSDictionary *entry = _videos[index.row];
+    cell.textLabel.text = entry[@"title"];
+    NSURL *url = [NSURL URLWithString:entry[@"url"]];
+    cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@",entry[@"category"],url.host ?: @"—"];
+    [cell.cover tryLoadImageWithURL:[NSURL URLWithString:entry[@"image"]]];
+    return cell;
+}
+-(void)tableView:(UITableView*)table didSelectRowAtIndexPath:(NSIndexPath*)index {
+    [table deselectRowAtIndexPath:index animated:YES];
+    AXOpenClip(self,[NSURL URLWithString:_videos[index.row][@"url"]]);
+}
+@end
+
+@interface AXStills : UIViewController <UIScrollViewDelegate>
+@property(nonatomic,copy) NSArray<NSURL*> *images;
+@property(nonatomic) NSInteger current;
+@end
+@implementation AXStills {
+    UIScrollView *_zoom;
+    LoadableImageView *_photo;
+    CGSize _size;
+}
+-(void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = UIColor.blackColor;
+    _zoom = [UIScrollView new];
+    _zoom.delegate = self;
+    _zoom.maximumZoomScale = 4;
+    _zoom.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    [self.view addSubview:_zoom];
+    _photo = [LoadableImageView new];
+    _photo.contentMode = UIViewContentModeScaleAspectFit;
+    [_zoom addSubview:_photo];
+    for (NSNumber *direction in @[@(UISwipeGestureRecognizerDirectionLeft),@(UISwipeGestureRecognizerDirectionRight)]) {
+        UISwipeGestureRecognizer *swipe = [[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(move:)];
+        swipe.direction = (UISwipeGestureRecognizerDirection)direction.unsignedIntegerValue;
+        [self.view addGestureRecognizer:swipe];
+    }
+    [self display];
+}
+-(UIView*)viewForZoomingInScrollView:(UIScrollView*)scroll { return _photo; }
+-(void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGRect safe = self.view.safeAreaLayoutGuide.layoutFrame;
+    if (!CGSizeEqualToSize(_size,safe.size)) {
+        _zoom.zoomScale = 1;
+        _size = safe.size;
+        _photo.frame = CGRectMake(0,0,_size.width,_size.height);
+        _zoom.contentSize = _size;
+    }
+    _zoom.frame = safe;
+}
+-(void)display {
+    _zoom.zoomScale = 1;
+    self.title = [NSString stringWithFormat:@"%ld из %ld",(long)_current+1,(long)_images.count];
+    [_photo tryLoadImageWithURL:_images[_current]];
+    UIBarButtonItem *prev = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"chevron.left"] style:UIBarButtonItemStylePlain target:self action:@selector(previous)];
+    UIBarButtonItem *next = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"chevron.right"] style:UIBarButtonItemStylePlain target:self action:@selector(next)];
+    prev.accessibilityLabel = @"Предыдущий кадр";
+    next.accessibilityLabel = @"Следующий кадр";
+    prev.enabled = _current > 0;
+    next.enabled = _current+1 < _images.count;
+    self.navigationItem.rightBarButtonItems = @[next,prev];
+}
+-(void)previous { if (_current > 0) { _current--; [self display]; } }
+-(void)next { if (_current+1 < _images.count) { _current++; [self display]; } }
+-(void)move:(UISwipeGestureRecognizer*)swipe {
+    if (_zoom.zoomScale > 1) return;
+    if (swipe.direction == UISwipeGestureRecognizerDirectionLeft) [self next]; else [self previous];
+}
+@end
+
+// Release dates are not available for every franchise entry. Preserve API order within a year.
+static std::vector<anixart::Release::Ptr> AXFranchise(const anixart::Release::Ptr& release) {
+    auto entries = release->related_releases;
+    entries.erase(std::remove(entries.begin(),entries.end(),nullptr),entries.end());
+    auto year = [](const anixart::Release::Ptr& item) {
+        int value = TO_NSSTRING(item->year).intValue;
+        return value > 0 ? value : 9999;
+    };
+    std::stable_sort(entries.begin(),entries.end(),[&](const auto& a, const auto& b) { return year(a) < year(b); });
+    return entries;
+}
 
 @class ReleaseRatingView;
 @class ReleaseVideoBlocksView;
@@ -1027,19 +1231,28 @@
     }
     
     if (!_release->related_releases.empty()) {
-        ReleasesPageableDataProvider* related_data_provider = [[ReleasesPageableDataProvider alloc] initWithPages:nullptr initialReleases:_release->related_releases];
+        ReleasesPageableDataProvider* related_data_provider = [[ReleasesPageableDataProvider alloc] initWithPages:nullptr initialReleases:AXFranchise(_release)];
         _related_view_controller = [[ReleaseRelatedTableViewController alloc] initWithTableView:[DynamicTableView new] releasesPageableDataProvider:related_data_provider];
         _related_view_controller.is_container_view_controller = YES;
         [self addChildViewController:_related_view_controller];
         
-        NamedSectionView* related_section_view = [[NamedSectionView alloc] initWithName:NSLocalizedString(@"app.release.related", "") view:_related_view_controller.view];
-        [related_section_view setShowAllButtonEnabled:YES];
+        NamedSectionView* related_section_view = [[NamedSectionView alloc] initWithName:@"Франшиза по годам" view:_related_view_controller.view];
+        [related_section_view setShowAllButtonEnabled:(_release->related != nullptr)];
         [related_section_view setShowAllHandler:^{
             [weak_self onRelatedShowAllPressed];
         }];
         [_named_sections addObject:related_section_view];
     }
     
+    if (!_release->recomended_releases.empty()) {
+        auto provider = [[ReleasesPageableDataProvider alloc] initWithPages:nullptr initialReleases:_release->recomended_releases];
+        _suggestions = [[ReleasesCollectionViewController alloc] initWithReleasesPageableDataProvider:provider axis:UICollectionViewScrollDirectionHorizontal];
+        _suggestions.is_container_view_controller = YES;
+        [self addChildViewController:_suggestions];
+        [_suggestions.view.heightAnchor constraintEqualToConstant:236].active = YES;
+        NamedSectionView *section = [[NamedSectionView alloc] initWithName:@"Похожее аниме" view:_suggestions.view];
+        [_named_sections addObject:section];
+    }
     CommentsPageableDataProvider* comments_data_provider = [[CommentsPageableDataProvider alloc] initWithPages:nullptr initialComments:_release->comments];
     _comments_view_controller = [[CommentsTableViewController alloc] initWithTableView:[DynamicTableView new] dataProvider:comments_data_provider];
     [self addChildViewController:_comments_view_controller];
@@ -1082,7 +1295,11 @@
     [related setImage:[UIImage systemImageNamed:@"square.stack"] forState:UIControlStateNormal];
     [related setTitle:@"Связанное" forState:UIControlStateNormal];
     [related addTarget:self action:@selector(onRelatedShowAllPressed) forControlEvents:UIControlEventTouchUpInside];
-    for (UIButton *tile in @[_add_list_button,_bookmark_button,_commentTile,related]) {
+    UIButton *collections = [AXReleaseTile new];
+    [collections setImage:[UIImage systemImageNamed:@"rectangle.stack"] forState:UIControlStateNormal];
+    [collections setTitle:@"Коллекции" forState:UIControlStateNormal];
+    [collections addTarget:self action:@selector(showReleaseCollections) forControlEvents:UIControlEventTouchUpInside];
+    for (UIButton *tile in @[_add_list_button,_bookmark_button,_commentTile,related,collections]) {
         tile.contentEdgeInsets = UIEdgeInsetsZero;
         tile.backgroundColor = [AppColorProvider foregroundColor1];
         tile.tintColor = [AppColorProvider primaryColor];
@@ -1104,7 +1321,9 @@
         [named_section.widthAnchor constraintEqualToAnchor:_content_stack_view.widthAnchor].active = YES;
     }
     
-    [self refresh];
+    [_suggestions didMoveToParentViewController:self];
+    [_related_view_controller didMoveToParentViewController:self];
+    [_comments_view_controller didMoveToParentViewController:self];
     
     _content_stack_view.translatesAutoresizingMaskIntoConstraints = NO;
     hero.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1181,30 +1400,46 @@
         [_loading_view startLoading];
     }
     
-    if (_release_getter) {
-        [self loadWithReleaseGetter];
-        return;
-    }
-    
+    anixart::Release::Ptr (^getter)(anixart::Api*) = _release_getter;
+    const auto rid = _release_id;
+    __block anixart::Release::Ptr result;
     [_api_proxy asyncCall:^BOOL(anixart::Api* api) {
-        self->_release = self->_api_proxy.api->releases().get_release(self->_release_id);
-        return NO;
-    } completion:^(BOOL errored) {
-        [self onReleaseLoaded:errored];
+        result = getter ? getter(api) : api->releases().get_release(rid);
+        return !result;
+    } completion:^(BOOL failed) {
+        if (!failed && result) {
+            BOOL rebuild = self->_is_ui_inited && self->_release &&
+                (static_cast<int64_t>(result->id) != static_cast<int64_t>(self->_release->id) ||
+                 result->recomended_releases.empty() != self->_release->recomended_releases.empty() ||
+                 result->screenshot_image_urls.empty() != self->_release->screenshot_image_urls.empty() ||
+                 result->related_releases.empty() != self->_release->related_releases.empty() ||
+                 result->video_banners.empty() != self->_release->video_banners.empty());
+            if (rebuild) [self clearSections];
+            self->_release = result;
+        }
+        [self onReleaseLoaded:failed];
     }];
 }
 
--(void)loadWithReleaseGetter {
-    [_api_proxy asyncCall:^BOOL(anixart::Api* api) {
-        self->_release = self->_release_getter(api);
-        return NO;
-    } completion:^(BOOL errored) {
-        [self onReleaseLoaded:errored];
-    }];
+-(void)clearSections {
+    for (UIViewController *child in [self.childViewControllers copy]) {
+        [child willMoveToParentViewController:nil];
+        [child.view removeFromSuperview];
+        [child removeFromParentViewController];
+    }
+    [_content_stack_view removeFromSuperview];
+    _related_view_controller = nil;
+    _suggestions = nil;
+    _comments_view_controller = nil;
+    _video_blocks_view = nil;
+    _previews_view = nil;
+    _is_ui_inited = NO;
 }
 
 -(void)refresh {
     self.navigationItem.title = TO_NSSTRING(_release->title_ru);
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"play.rectangle"] style:UIBarButtonItemStylePlain target:self action:@selector(onVideoBlockShowAllPressed)];
+    self.navigationItem.rightBarButtonItem.accessibilityLabel = @"Все видео релиза";
     
     [self updatePlaybackTitle];
     _title_label.text = TO_NSSTRING(_release->title_ru);
@@ -1274,10 +1509,14 @@
     }
     
     if (_related_view_controller) {
-        ReleasesPageableDataProvider* related_data_provider = [[ReleasesPageableDataProvider alloc] initWithPages:nullptr initialReleases:_release->related_releases];
+        ReleasesPageableDataProvider* related_data_provider = [[ReleasesPageableDataProvider alloc] initWithPages:nullptr initialReleases:AXFranchise(_release)];
         [_related_view_controller setReleasesPageableDataProvider:related_data_provider];
     }
     
+    if (_suggestions) {
+        auto provider = [[ReleasesPageableDataProvider alloc] initWithPages:nullptr initialReleases:_release->recomended_releases];
+        [_suggestions setReleasesPageableDataProvider:provider];
+    }
     if (_comments_view_controller) {
         CommentsPageableDataProvider* comments_data_provider = [[CommentsPageableDataProvider alloc] initWithPages:nullptr initialComments:_release->comments];
         [_comments_view_controller setDataProvider:comments_data_provider];
@@ -1354,6 +1593,7 @@
 }
 
 -(void)onReleaseLoaded:(BOOL)errored {
+    errored = errored || !_release;
     [_loading_view endLoadingWithErrored:errored];
     if (_refresh_control.refreshing) {
         [_refresh_control endRefreshing];
@@ -1389,64 +1629,43 @@
 }
 -(void)updatePlaybackTitle {
     if (!_release || !_play_button) return;
-    NSString *title = NSLocalizedString(@"app.release.play_button.title", @"");
-    NSDictionary *saved = [PlayerViewController lastSession:_release->id];
-    if (_release->is_play_disabled) title = @"Просмотр недоступен";
-    else if (saved && ![NSUserDefaults.standardUserDefaults boolForKey:@"player.startOver"]) {
-        double seconds = [PlayerViewController progressForRelease:_release->id source:anixart::EpisodeSourceID([saved[@"source"] longLongValue]) position:[saved[@"position"] intValue]];
-        if (seconds >= 3) title = [NSString stringWithFormat:@"Продолжить · %@ · %@",saved[@"episode"],[PlayerViewController timeString:seconds]];
+    BOOL blocked = _release->is_play_disabled || _release->is_view_blocked;
+    BOOL upcoming = _release->status == anixart::Release::Status::Upcoming && _release->episodes_released <= 0;
+    NSString *title = @"Смотреть";
+    NSString *icon = @"play.fill";
+    _play_button.enabled = !blocked && !upcoming;
+    if (blocked || upcoming) {
+        title = _release->is_view_blocked ? @"Доступ ограничен" : @"Просмотр недоступен";
+        icon = @"lock.fill";
+        if (upcoming && !_release->is_view_blocked) {
+            NSString *date = TO_NSSTRING(_release->release_date);
+            title = date.length ? [@"Анонс · " stringByAppendingString:date] : @"Анонс";
+            icon = @"calendar";
+        }
     }
+    [_play_button setImage:[UIImage systemImageNamed:icon] forState:UIControlStateNormal];
     [_play_button setTitle:[@"  " stringByAppendingString:title] forState:UIControlStateNormal];
 }
--(void)chooseTranslation {
+-(IBAction)onPlayButtonPressed:(UIButton*)sender {
+    if (!_release || !sender.enabled) return;
     TypeSelectViewController *types = [[TypeSelectViewController alloc] initWithReleaseID:_release->id];
     types.releaseTitle = TO_NSSTRING(_release->title_ru);
     [self.navigationController pushViewController:types animated:YES];
 }
-
--(IBAction)onPlayButtonPressed:(UIButton*)sender {
-    if (!_release) return;
-    if (_release->is_play_disabled) {
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Просмотр недоступен" message:nil preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"Закрыть" style:UIAlertActionStyleCancel handler:nil]];
-        [self presentViewController:alert animated:YES completion:nil];
-        return;
-    }
-    NSDictionary *saved = [PlayerViewController lastSession:_release->id];
-    if (!saved || [NSUserDefaults.standardUserDefaults boolForKey:@"player.startOver"]) {
-        [self chooseTranslation];
-        return;
-    }
-    auto sourceID = anixart::EpisodeSourceID([saved[@"source"] longLongValue]);
-    double time = [PlayerViewController progressForRelease:_release->id source:sourceID position:[saved[@"position"] intValue]];
-    NSString *details = [NSString stringWithFormat:@"%@ · %@ · %@", saved[@"episode"],saved[@"voice"],saved[@"server"]];
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:details message:nil preferredStyle:UIAlertControllerStyleActionSheet];
-    NSString *resume = [NSString stringWithFormat:@"Продолжить с %@",[PlayerViewController timeString:time]];
-    [sheet addAction:[UIAlertAction actionWithTitle:resume style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        EpisodeSelectViewController *episodes = [[EpisodeSelectViewController alloc] initWithReleaseID:self->_release->id typeID:anixart::EpisodeTypeID([saved[@"type"] longLongValue]) typeName:saved[@"voice"] sourceID:sourceID sourceName:saved[@"server"]];
-        episodes.releaseTitle = TO_NSSTRING(self->_release->title_ru);
-        episodes.initialPosition = saved[@"position"];
-        [self.navigationController pushViewController:episodes animated:YES];
-    }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"Выбрать озвучку и серию" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { [self chooseTranslation]; }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"Отмена" style:UIAlertActionStyleCancel handler:nil]];
-    sheet.popoverPresentationController.sourceView = sender;
-    sheet.popoverPresentationController.sourceRect = sender.bounds;
-    [self presentViewController:sheet animated:YES completion:nil];
-}
 -(IBAction)onBookmarkButtonPressed:(UIButton*)sender {
     sender.enabled = NO;
+    const auto rid = _release->id;
     BOOL to_bookmark_on = !_release->is_favorite;
     [_api_proxy asyncCall:^BOOL(anixart::Api* api) {
         if (to_bookmark_on) {
-            api->releases().add_release_to_favorites(self->_release->id);
+            api->releases().add_release_to_favorites(rid);
         } else {
-            api->releases().remove_release_from_favorites(self->_release->id);
+            api->releases().remove_release_from_favorites(rid);
         }
         return NO;
     } completion:^(BOOL failed) {
         sender.enabled = YES;
-        if (failed) return;
+        if (failed || self->_bookmark_button != sender) return;
         self->_release->favorite_count = MAX(0,self->_release->favorite_count + (to_bookmark_on ? 1 : -1));
         [sender setTitle:[@(self->_release->favorite_count) stringValue] forState:UIControlStateNormal];
         self->_release->is_favorite = to_bookmark_on;
@@ -1455,9 +1674,19 @@
 }
 
 -(void)onVideoBlockShowAllPressed {
-    // TODO
+    AXClipList *list = [AXClipList new];
+    list.title = @"Видео";
+    list.releaseID = static_cast<int64_t>(_release->id);
+    [self.navigationController pushViewController:list animated:YES];
 }
 
+-(void)showReleaseCollections {
+    if (!_release) return;
+    auto pages = _api_proxy.api->collections().release_collections(_release->id,anixart::Collection::Sort::RatingLeader,0);
+    CollectionsCollectionViewController *list = [[CollectionsCollectionViewController alloc] initWithPages:std::move(pages) axis:UICollectionViewScrollDirectionVertical];
+    list.title = @"Коллекции с этим аниме";
+    [self.navigationController pushViewController:list animated:YES];
+}
 -(void)onRelatedShowAllPressed {
     if (!_release || !_release->related) return;
     ReleaseRelatedViewController* view_controller = [[ReleaseRelatedViewController alloc] initWithPages:_api_proxy.api->releases().release_related(_release->related->id, 0)];
@@ -1471,36 +1700,70 @@
 }
 
 -(void)releaseRatingView:(ReleaseRatingView*)release_rating_view didPressedVote:(NSInteger)vote {
-    BOOL is_vote_remove = _release->your_vote == vote;
+    release_rating_view.userInteractionEnabled = NO;
+    auto release = _release;
+    BOOL is_vote_remove = release->your_vote == vote;
     [_api_proxy asyncCall:^BOOL(anixart::Api* api) {
         if (is_vote_remove) {
-            api->releases().delete_release_vote(self->_release->id);
+            api->releases().delete_release_vote(release->id);
         }
         else {
-            api->releases().release_vote(self->_release->id, static_cast<int32_t>(vote));
+            api->releases().release_vote(release->id, static_cast<int32_t>(vote));
         }
         return NO;
     } completion:^(BOOL errored) {
+        release_rating_view.userInteractionEnabled = YES;
         [release_rating_view setErrored:errored];
-        if (!errored) {
-            // TODO: just refresh?
-            self->_release->vote_count += !is_vote_remove ? +1 : -1;
-            self->_release->your_vote = !is_vote_remove ? static_cast<int32_t>(vote) : 0;
-            [release_rating_view setRelease:self->_release];
+        if (!errored && self->_release == release) {
+            int32_t *buckets[] = {&release->vote1_count,&release->vote2_count,&release->vote3_count,&release->vote4_count,&release->vote5_count};
+            int old = release->your_vote;
+            if (old >= 1 && old <= 5 && *buckets[old-1] > 0) --*buckets[old-1];
+            if (!is_vote_remove && vote >= 1 && vote <= 5) ++*buckets[vote-1];
+            release->your_vote = is_vote_remove ? 0 : static_cast<int32_t>(vote);
+            int64_t total = 0, sum = 0;
+            for (int i=0;i<5;i++) { total += *buckets[i]; sum += (i+1LL)*(*buckets[i]); }
+            release->vote_count = static_cast<int32_t>(total);
+            release->grade = total ? (double)sum/total : 0;
+            self->_factRating.text = total ? [NSString stringWithFormat:@"%.1f ★",release->grade] : @"—";
+            [release_rating_view setRelease:release];
         }
     }];
 }
 
 -(void)releaseVideoBlocksView:(ReleaseVideoBlocksView *)release_video_blocks didSelectBanner:(anixart::ReleaseVideoBanner::Ptr)block {
-    // TODO
+    if (!block) return;
+    NSString *value = TO_NSSTRING(block->value);
+    if (block->action_id == anixart::ReleaseVideoBanner::Action::Url) {
+        AXOpenClip(self,[NSURL URLWithString:value ?: @""]);
+        return;
+    }
+    if (block->action_id != anixart::ReleaseVideoBanner::Action::VideoCategory || value.longLongValue <= 0) {
+        [self onVideoBlockShowAllPressed];
+        return;
+    }
+    AXClipList *clips = [AXClipList new];
+    clips.title = TO_NSSTRING(block->name);
+    clips.releaseID = static_cast<int64_t>(_release->id);
+    clips.categoryID = value.longLongValue;
+    [self.navigationController pushViewController:clips animated:YES];
 }
 
 -(void)releasePreviewView:(ReleasePreviewsView *)release_preview_view didSelectPreviewWithUrl:(NSURL *)url {
-    // TODO
+    NSMutableArray *images = [NSMutableArray array];
+    for (auto& raw : _release->screenshot_image_urls) {
+        NSURL *image = [NSURL URLWithString:TO_NSSTRING(raw) ?: @""];
+        if (image.host.length) [images addObject:image];
+    }
+    if (!images.count) return;
+    AXStills *gallery = [AXStills new];
+    gallery.images = images;
+    NSUInteger index = url ? [images indexOfObject:url] : NSNotFound;
+    gallery.current = index == NSNotFound ? 0 : index;
+    [self.navigationController pushViewController:gallery animated:YES];
 }
 
 -(void)releaseRelatedView:(ReleaseRelatedView *)release_related__view didSelectRelease:(anixart::Release::Ptr)release {
-    [self.navigationController pushViewController:[[ReleaseViewController alloc] initWithRelease:release] animated:YES];
+    if (release) [self.navigationController pushViewController:[[ReleaseViewController alloc] initWithReleaseID:release->id] animated:YES];
 }
 
 -(void)didReplyPressedForCommentsTableView:(UITableView *)table_view comment:(anixart::Comment::Ptr)comment {

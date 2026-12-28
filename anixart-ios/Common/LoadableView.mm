@@ -7,6 +7,8 @@
 
 #import <Foundation/Foundation.h>
 #import "LoadableView.h"
+#include "PosterRules.hpp"
+#import <ImageIO/ImageIO.h>
 #import "AppColor.h"
 
 @interface LoadableView ()
@@ -16,9 +18,21 @@
 @property(nonatomic, retain) UIButton* error_button;
 @end
 
+@interface AXImageRequest : NSObject
+@property(nonatomic,strong) NSURLSessionTask *task;
+@property(nonatomic,strong) NSHashTable<LoadableImageView*> *views;
+@property(nonatomic,copy) NSArray<NSURL*> *urls;
+@property(nonatomic,copy) NSURL *key;
+@end
+@implementation AXImageRequest
+@end
+
 @interface LoadableImageView ()
-@property(nonatomic, retain) NSURLSessionTask* url_load_task;
-@property(nonatomic) NSUInteger imageGeneration;
+@property(nonatomic,strong) AXImageRequest *request;
+@property(nonatomic,strong) NSURL *requestedURL;
+@property(nonatomic,strong) UIButton *retryImageButton;
+-(void)retryImage;
++(void)fetch:(AXImageRequest*)job attempt:(NSUInteger)attempt;
 @property(nonatomic, retain) LoadableView* loadable_view;
 @end
 
@@ -131,59 +145,129 @@
     [_loadable_view.leadingAnchor constraintEqualToAnchor:self.leadingAnchor].active = YES;
     [_loadable_view.trailingAnchor constraintEqualToAnchor:self.trailingAnchor].active = YES;
     
+    _retryImageButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    _retryImageButton.accessibilityLabel = @"Повторить загрузку изображения";
+    [_retryImageButton setImage:[UIImage systemImageNamed:@"arrow.clockwise.circle.fill"] forState:UIControlStateNormal];
+    _retryImageButton.tintColor = [AppColorProvider textSecondaryColor];
+    _retryImageButton.hidden = YES;
+    _retryImageButton.translatesAutoresizingMaskIntoConstraints = NO;
+    [_retryImageButton addTarget:self action:@selector(retryImage) forControlEvents:UIControlEventTouchUpInside];
+    [self addSubview:_retryImageButton];
+    [NSLayoutConstraint activateConstraints:@[
+        [_retryImageButton.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
+        [_retryImageButton.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+        [_retryImageButton.widthAnchor constraintEqualToConstant:44],
+        [_retryImageButton.heightAnchor constraintEqualToConstant:44]
+    ]];
+    self.userInteractionEnabled = YES;
     self.image = nil;
 
 }
 
-static NSUInteger loaded, hits, failures, retries, staticHits;
+// Decode outside the main queue and cap large backdrops before they occupy the image cache.
+static UIImage *AXDecodedImage(NSData *data) {
+    if (!data.length) return nil;
+    CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data,NULL);
+    if (!source) return nil;
+    NSDictionary *options = @{(__bridge NSString*)kCGImageSourceCreateThumbnailFromImageAlways:@YES,
+                              (__bridge NSString*)kCGImageSourceCreateThumbnailWithTransform:@YES,
+                              (__bridge NSString*)kCGImageSourceShouldCacheImmediately:@YES,
+                              (__bridge NSString*)kCGImageSourceThumbnailMaxPixelSize:@1920};
+    CGImageRef frame = CGImageSourceCreateThumbnailAtIndex(source,0,(__bridge CFDictionaryRef)options);
+    CFRelease(source);
+    if (!frame) return [UIImage imageWithData:data];
+    UIImage *image = [UIImage imageWithCGImage:frame];
+    CGImageRelease(frame);
+    return image;
+}
+static NSUInteger loaded, hits, failures, retries, staticHits, joined, alternateHits;
 static NSString *lastFailure;
 static NSCache<NSURL*, UIImage*> *imageCache;
 static NSURLSession *imageSession;
+static NSMutableDictionary<NSURL*,AXImageRequest*> *pendingImages;
+static NSHashTable<LoadableImageView*> *failedImages;
+static NSString *preferredHost;
+static NSTimeInterval preferredUntil;
 
 +(void)initialize {
     if (self != LoadableImageView.class) return;
     imageCache = [NSCache new];
     imageCache.totalCostLimit = 48 * 1024 * 1024;
+    imageCache.countLimit = 200;
+    pendingImages = [NSMutableDictionary dictionary];
+    failedImages = [NSHashTable weakObjectsHashTable];
     NSURLSessionConfiguration *config = NSURLSessionConfiguration.defaultSessionConfiguration;
     config.URLCache = [[NSURLCache alloc] initWithMemoryCapacity:8388608 diskCapacity:134217728 diskPath:@"AnixartPosters"];
     config.HTTPShouldSetCookies = NO;
-    config.timeoutIntervalForRequest = 10;
-    config.timeoutIntervalForResource = 20;
+    config.timeoutIntervalForRequest = 9;
+    config.timeoutIntervalForResource = 18;
     config.HTTPMaximumConnectionsPerHost = 5;
-    config.waitsForConnectivity = YES;
+    config.waitsForConnectivity = NO;
     imageSession = [NSURLSession sessionWithConfiguration:config];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(retryVisible:) name:UIApplicationWillEnterForegroundNotification object:nil];
 }
 +(NSString*)diagnostics {
-    return [NSString stringWithFormat:@"Загружено  %lu\nИз static.anixart.tv  %lu\nИз памяти  %lu\nПовторы  %lu\nОшибки  %lu\n\nПоследняя ошибка\n%@",
-        (unsigned long)loaded, (unsigned long)staticHits, (unsigned long)hits, (unsigned long)retries, (unsigned long)failures, lastFailure ?: @"—"];
+    return [NSString stringWithFormat:@"Загружено  %lu\nИз static.anixart.tv  %lu\nИз памяти  %lu\nОбъединено запросов  %lu\nПовторы  %lu\nС резервного адреса  %lu\nОшибки  %lu\n\nПоследняя ошибка\n%@",
+        (unsigned long)loaded,(unsigned long)staticHits,(unsigned long)hits,(unsigned long)joined,
+        (unsigned long)retries,(unsigned long)alternateHits,(unsigned long)failures,lastFailure ?: @"—"];
+}
++(void)retryVisible:(NSNotification*)note {
+    preferredUntil = 0;
+    for (LoadableImageView *view in failedImages.allObjects) if (view.window) [view retryImage];
+}
++(void)retryFailedImages {
+    preferredUntil = 0;
+    for (LoadableImageView *view in failedImages.allObjects) [view retryImage];
 }
 +(void)clearImageCache {
     [imageCache removeAllObjects];
     [imageSession.configuration.URLCache removeAllCachedResponses];
-    loaded = hits = failures = retries = staticHits = 0;
+    loaded = hits = failures = retries = staticHits = joined = alternateHits = 0;
+    preferredUntil = 0;
     lastFailure = nil;
 }
+-(UIView*)hitTest:(CGPoint)point withEvent:(UIEvent*)event {
+    UIView *hit = [super hitTest:point withEvent:event];
+    return hit == _retryImageButton ? hit : nil;
+}
+-(void)retryImage {
+    if (_requestedURL) [self tryLoadImageWithURL:_requestedURL];
+}
 -(void)tryLoadImageWithURL:(NSURL*)url {
-    NSUInteger generation = ++_imageGeneration;
-    [_url_load_task cancel];
-    _url_load_task = nil;
+    if (!url.scheme.length && [url.absoluteString hasPrefix:@"//"])
+        url = [NSURL URLWithString:[@"https:" stringByAppendingString:url.absoluteString]];
+    if ([_requestedURL isEqual:url] && _request && pendingImages[_request.key] == _request) return;
+    [failedImages removeObject:self];
+    [self detachRequest];
+    _requestedURL = url;
+    _retryImageButton.hidden = YES;
     self.image = nil;
     if (!url.host.length) {
         [_loadable_view endLoading];
         return;
     }
-    // Only public poster paths can be shared with the Android static host.
-    NSURL *primary = url;
+    // Never forward signed URLs, credentials or arbitrary paths to another host.
+    NSString *origin = @"s.anixmirai.com", *mirror = @"static.anixart.tv";
     NSInteger mode = [NSUserDefaults.standardUserDefaults integerForKey:@"images.posterMode"];
-    if (mode != 1 && [url.host.lowercaseString isEqualToString:@"s.anixmirai.com"] &&
-        [url.scheme.lowercaseString isEqualToString:@"https"] && !url.query && !url.fragment &&
-        !url.user && !url.password && !url.port && [url.path hasPrefix:@"/posters/"] &&
-        url.pathComponents.count == 3) {
-        NSURLComponents *parts = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
-        parts.host = @"static.anixart.tv";
-        primary = parts.URL ?: url;
+    NSURL *key = url;
+    NSArray<NSURL*> *candidates = @[url];
+    NSURLComponents *parts = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
+    NSString *path = parts.percentEncodedPath;
+    if (([url.host.lowercaseString isEqual:origin] || [url.host.lowercaseString isEqual:mirror]) &&
+        ( [url.scheme.lowercaseString isEqual:@"https"] || [url.scheme.lowercaseString isEqual:@"http"] ) &&
+        !parts.query && !parts.fragment && !parts.user && !parts.password && !parts.port &&
+        posters::publicPath(path.UTF8String)) {
+        parts.scheme = @"https";
+        parts.host = origin;
+        NSURL *a = parts.URL;
+        parts.host = mirror;
+        NSURL *b = parts.URL;
+        if (a && b) {
+            BOOL preferOrigin = preferredUntil > CACurrentMediaTime() && [preferredHost isEqual:origin];
+            candidates = mode == 1 ? @[a] : mode == 2 ? @[b] : preferOrigin ? @[a,b] : @[b,a];
+            key = mode == 2 ? b : a;
+        }
     }
-    NSURL *key = mode == 2 ? primary : url;
     UIImage *cached = [imageCache objectForKey:key];
     if (cached) {
         ++hits;
@@ -192,53 +276,86 @@ static NSURLSession *imageSession;
         return;
     }
     [_loadable_view startLoading];
-    [self fetchImage:primary original:key generation:generation retry:NO];
+    _request = pendingImages[key];
+    BOOL start = !_request;
+    if (start) {
+        _request = [AXImageRequest new];
+        _request.key = key;
+        _request.urls = candidates;
+        _request.views = [NSHashTable weakObjectsHashTable];
+        pendingImages[key] = _request;
+    } else ++joined;
+    [_request.views addObject:self];
+    if (start) [LoadableImageView fetch:_request attempt:0];
 }
--(void)fetchImage:(NSURL*)url original:(NSURL*)original generation:(NSUInteger)generation retry:(BOOL)retry {
+-(void)detachRequest {
+    if (!_request) return;
+    [_request.views removeObject:self];
+    if (!_request.views.allObjects.count && pendingImages[_request.key] == _request) {
+        [_request.task cancel];
+        [pendingImages removeObjectForKey:_request.key];
+    }
+    _request = nil;
+}
++(void)fetch:(AXImageRequest*)job attempt:(NSUInteger)attempt {
+    if (pendingImages[job.key] != job) return;
+    NSURL *url = job.urls[MIN(attempt,job.urls.count-1)];
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
     [request setValue:@"image/webp,image/jpeg,image/png,image/*;q=0.8" forHTTPHeaderField:@"Accept"];
-    BOOL hasAlternate = ![url isEqual:original];
+    BOOL hasAlternate = attempt+1 < job.urls.count;
     if (hasAlternate) request.timeoutInterval = 4;
-    request.cachePolicy = retry ? NSURLRequestReloadIgnoringLocalCacheData : NSURLRequestUseProtocolCachePolicy;
-    __weak LoadableImageView *weakSelf = self;
-    _url_load_task = [imageSession dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+    if (attempt >= job.urls.count) request.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+    job.task = [imageSession dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class] ? [(NSHTTPURLResponse*)response statusCode] : 0;
         BOOL ok = !error && status >= 200 && status < 300;
-        UIImage *image = ok && data.length ? [UIImage imageWithData:data] : nil;
-        if (!image && (error || status >= 500 || status == 429)) {
+        UIImage *image = ok ? AXDecodedImage(data) : nil;
+        BOOL transient = error || status >= 500 || status == 408 || status == 429;
+        if (!image && transient) {
             NSCachedURLResponse *saved = [imageSession.configuration.URLCache cachedResponseForRequest:request];
-            if (saved.data.length) image = [UIImage imageWithData:saved.data];
+            if (saved.data.length) image = AXDecodedImage(saved.data);
         }
         dispatch_async(dispatch_get_main_queue(), ^{
-            LoadableImageView *view = weakSelf;
-            if (!view || generation != view.imageGeneration) return;
-            view.url_load_task = nil;
-            if (image) {
-                ++loaded;
-                if ([url.host isEqualToString:@"static.anixart.tv"]) ++staticHits;
-                [imageCache setObject:image forKey:original cost:(NSUInteger)(image.size.width * image.size.height * image.scale * image.scale * 4)];
-                view.image = image;
-            } else if (!retry && (![url isEqual:original] || error || status >= 500 || status == 408 || ok)) {
+            job.task = nil;
+            if (pendingImages[job.key] != job) return;
+            if (!image && posters::shouldRetry(hasAlternate,(unsigned)attempt,error != nil,(int)status)) {
                 ++retries;
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, hasAlternate ? 0 : NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-                    LoadableImageView *current = weakSelf;
-                    if (current && generation == current.imageGeneration)
-                        [current fetchImage:original original:original generation:generation retry:YES];
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW,hasAlternate ? 0 : NSEC_PER_SEC),dispatch_get_main_queue(), ^{
+                    [self fetch:job attempt:attempt+1];
                 });
                 return;
+            }
+            [pendingImages removeObjectForKey:job.key];
+            if (image) {
+                ++loaded;
+                if ([url.host isEqual:@"static.anixart.tv"]) ++staticHits;
+                if (attempt && job.urls.count > 1) {
+                    ++alternateHits;
+                    preferredHost = url.host;
+                    preferredUntil = CACurrentMediaTime()+180;
+                }
+                [imageCache setObject:image forKey:job.key cost:(NSUInteger)(image.size.width*image.size.height*image.scale*image.scale*4)];
             } else {
                 ++failures;
-                NSString *reason = error ? [NSString stringWithFormat:@"%@ %ld", error.domain, (long)error.code] :
-                    [NSString stringWithFormat:@"HTTP %ld · %@", (long)status, response.MIMEType ?: @"—"];
-                lastFailure = [NSString stringWithFormat:@"%@\n%@", url.host, reason];
+                NSString *reason = error ? [NSString stringWithFormat:@"%@ %ld",error.domain,(long)error.code] :
+                    [NSString stringWithFormat:@"HTTP %ld · %@",(long)status,response.MIMEType ?: @"—"];
+                lastFailure = [NSString stringWithFormat:@"%@\n%@",url.host,reason];
             }
-            [view.loadable_view endLoading];
+            for (LoadableImageView *view in job.views.allObjects) {
+                if (view.request != job) continue;
+                view.request = nil;
+                [view.loadable_view endLoading];
+                if (image) view.image = image;
+                else {
+                    [failedImages addObject:view];
+                    view.retryImageButton.hidden = NO;
+                }
+            }
         });
     }];
-    [_url_load_task resume];
+    [job.task resume];
 }
 -(void)dealloc {
-    [_url_load_task cancel];
+    [self detachRequest];
 }
 @end
 

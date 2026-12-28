@@ -1,4 +1,5 @@
 #include "../anixart-ios/Releases/PlaybackRules.hpp"
+#include "../anixart-ios/Common/PosterRules.hpp"
 #define CHECK(rule) do { if (!(rule)) return __LINE__; } while (false)
 extern "C" int check() {
     using namespace playback;
@@ -26,6 +27,26 @@ extern "C" int check() {
     CHECK(switchPosition(0,90,false,false) == 90);
     CHECK(scrubTarget(200,.5,1200) == 290 && scrubTarget(5,-.5,1200) == 0);
     CHECK(scrubTarget(45,.5,60) == 60 && scrubTarget(20,.5,60) == 50);
+    CHECK(level(.5,1) == 0 && level(.5,-1) == 1);
+    CHECK(level(.5,.2) > .21 && level(.5,.2) < .23);
+    CHECK(!validSegment(-1,15,100) && !validSegment(10,9,100));
+    CHECK(!validSegment(100,190,180) && !validSegment(0,301,900));
+    CHECK(enterSegment(.3,0,90,1200,false));
+    CHECK(enterSegment(81,80,170,1200,false));
+    CHECK(!enterSegment(81,80,170,1200,true));
+    CHECK(!enterSegment(99,80,170,1200,false));
+    CHECK(!enterSegment(81,80,170,__builtin_nan(""),false));
+    CHECK(canRecover(1,false) && canRecover(2,false) && !canRecover(3,false) && !canRecover(1,true));
+    CHECK(posters::publicPath("/posters/AX_5-3.webp"));
+    CHECK(!posters::publicPath("/posters/") && !posters::publicPath("/avatars/1.png"));
+    CHECK(!posters::publicPath("/posters/../file") && !posters::publicPath("/posters/%2e%2e"));
+    CHECK(!posters::publicPath("/posters/file.png?token=x") && !posters::publicPath(nullptr));
+    CHECK(posters::shouldRetry(true,0,false,404) && !posters::shouldRetry(false,0,false,404));
+    CHECK(posters::shouldRetry(false,0,true,0) && posters::shouldRetry(false,0,false,502));
+    CHECK(!posters::shouldRetry(true,0,false,429) && !posters::shouldRetry(false,1,true,0));
+    CHECK(percent(496,1440)==34 && percent(0,1440)==0);
+    CHECK(percent(1440,1440)==100 && percent(1441,1440)==100);
+    CHECK(percent(20,0)==-1 && percent(__builtin_nan(""),20)==-1);
     return 0;
 }
 int main() { return check(); }

@@ -28,6 +28,7 @@
 @interface LoadableImageView : UIImageView
 +(NSString*)diagnostics;
 +(void)clearImageCache;
++(void)retryFailedImages;
 
 -(void)tryLoadImageWithURL:(NSURL*)url;
 @end

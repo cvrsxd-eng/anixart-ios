@@ -67,6 +67,7 @@ for platform in ("ios-arm64", "ios-arm64_x86_64-simulator"):
     assert len(libs) == 1, platform
     data = libs[0].read_bytes()
     for symbol in ("get_latest_articles", "favorite_collection_search", "history_search",
-                   "favorite_search", "profile_list_search"):
+                   "favorite_search", "profile_list_search", "release_collections",
+                   "release_video_main", "release_videos", "profile_release_videos"):
         assert symbol.encode() in data, (platform, symbol)
 print("Device and simulator library symbols OK")

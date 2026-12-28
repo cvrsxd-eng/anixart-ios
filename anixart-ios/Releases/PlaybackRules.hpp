@@ -6,6 +6,10 @@ inline double clamp(double t, double duration) {
     if (!valid(t)) return 0;
     return valid(duration) && duration > 0 && t > duration ? duration : t;
 }
+inline int percent(double time, double duration) {
+    if (!valid(time) || !valid(duration) || duration <= 0) return -1;
+    return time >= duration ? 100 : static_cast<int>(time/duration*100);
+}
 inline double resume(double saved, double duration) {
     if (!valid(saved) || saved < 3) return 0;
     if (valid(duration) && duration > 0 && (saved >= duration || duration - saved <= 5)) return 0;
@@ -44,5 +48,17 @@ inline double scrubTarget(double start, double fraction, double duration) {
     if (!valid(duration) || duration <= 0) return 0;
     return clamp(start + fraction * (duration < 180 ? duration : 180),duration);
 }
+inline double level(double start, double fraction) {
+    double value = start - fraction * 1.4;
+    return value < 0 ? 0 : value > 1 ? 1 : value;
+}
+inline bool validSegment(double start, double end, double duration) {
+    return valid(duration) && valid(start) && valid(end) && end-start >= 3 && end-start <= 300 && end <= duration;
+}
+// Only trigger at the leading edge. Seeking back into a skipped scene should still work.
+inline bool enterSegment(double time, double start, double end, double duration, bool used) {
+    return !used && validSegment(start,end,duration) && time >= start && time < start+1.5;
+}
+inline bool canRecover(unsigned attempted, bool disabled) { return !disabled && attempted < 3; }
 inline bool hasNext(long index, long count) { return index >= 0 && index < count-1; }
 }

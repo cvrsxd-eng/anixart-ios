@@ -8,6 +8,12 @@
 #import <UIKit/UIKit.h>
 #import "LibanixartApi.h"
 
+@interface AXClipList : UITableViewController
+@property(nonatomic) int64_t releaseID;
+@property(nonatomic) int64_t categoryID;
+@property(nonatomic) int64_t profileID;
+@end
+
 @interface ReleaseViewController : UIViewController
 
 -(instancetype)initWithRelease:(anixart::Release::Ptr)release;
